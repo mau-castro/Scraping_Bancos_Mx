@@ -17,6 +17,7 @@ LONG_DESC_TYPE = "text/markdown"
 
 INSTALL_REQUIRES = [
     'pdfplumber>=0.10.0',
+    'pymupdf>=1.24.0',
     'pandas>=1.5.0',
     'numpy>=1.21.0'
 ]

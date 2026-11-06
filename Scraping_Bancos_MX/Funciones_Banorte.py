@@ -1,15 +1,15 @@
 import re
 from typing import List, Tuple, Optional
 
-import pdfplumber
+import pymupdf
 import pandas as pd
 import time
 from ._normalizacion import montos_cero
 
 @montos_cero
 def Scrap_Estado_Banorte(ruta_archivo):
-    estado = pdfplumber.open(ruta_archivo)
-    tabla = analizar_estados(estado)
+    with pymupdf.open(ruta_archivo) as estado:
+        tabla = analizar_estados(estado)
     tabla2 = analisis_movimientos(tabla)
     tabla2.columns = [col.lower() for col in tabla2.columns]
     tabla2['descripcion'] = [
@@ -154,14 +154,28 @@ def analisis_tipo_movimiento(df):
 
     return df
 
+def _caracteres_pagina(pagina):
+    """Caracteres de la página como dicts {text, x1, top} (equivalente a pdfplumber.chars)."""
+    caracteres = []
+    flags = pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_PRESERVE_LIGATURES
+    for bloque in pagina.get_text("rawdict", flags=flags)["blocks"]:
+        for linea in bloque.get("lines", []):
+            for span in linea["spans"]:
+                for c in span["chars"]:
+                    x0, y0, x1, y1 = c["bbox"]
+                    caracteres.append({"text": c["c"], "x1": x1, "top": y0})
+    return caracteres
+
+
 def analizar_estados(estado):
-    df = pd.DataFrame()
-    texto_paginas = [pagina.extract_text().replace("\n", "").replace(" ", "")  for pagina in estado.pages]
-    for i, pagina in enumerate(estado.pages, 1):
-        texto = texto_paginas[i-1]
-        if re.search("FECHADESCRIPCIÓN/ESTABLECIMIENTO", texto):
-            movimientos = extraer_movimientos_pagina(pagina,texto)
-            df = pd.concat([df, pd.DataFrame(movimientos)])
+    marcador = "FECHADESCRIPCIÓN/ESTABLECIMIENTO"
+    partes = []
+    for pagina in estado:
+        texto = re.sub(r"\s", "", pagina.get_text())
+        if marcador in texto:
+            movimientos = extraer_movimientos_pagina(pagina, texto)
+            partes.append(pd.DataFrame(movimientos))
+    df = pd.concat(partes) if partes else pd.DataFrame()
     df = df.reset_index(drop=True)
     df = incluir_movimientos(df)
     df = unificar_tabla(df)
@@ -169,10 +183,8 @@ def analizar_estados(estado):
     return df
 
 
-
-    
 def extraer_movimientos_pagina(pagina,texto):
-    caracteres = pagina.chars
+    caracteres = _caracteres_pagina(pagina)
     columnas = agrupar_columnas(caracteres)
     filas = unificar_columnas(columnas)
     filas = eliminar_movimientos_no_deseados(filas)
