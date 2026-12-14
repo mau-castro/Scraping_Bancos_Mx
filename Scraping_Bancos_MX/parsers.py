@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from typing import Dict, Type
 
-from ._pdf import abrir_pdf
 
 from .base import BankStatementParser
 from .Funciones_Afirme import Scrap_Estado_Afirme
@@ -28,7 +27,7 @@ from .Funciones_HeyBanco import Scrap_Estado_HeyBanco
 from .Funciones_Inbursa import Scrap_Estado_Inbursa
 from .Funciones_Santander import Scrap_Estado_Santander
 from .Funciones_Scotiabank import Scrap_Estado_Scotiabank
-from .Funciones_HSBC import ParserHSBC
+from .Funciones_HSBC import ParserHSBC, Texto_Estado_HSBC
 from .Funciones_MercadoPago import EstadoCuentaMovimientosExtractor
 from .Funciones_Nu import NuTableExtractor
 from .Funciones_Bancoppel import BancoppelMovimientosExtractor
@@ -85,10 +84,7 @@ class HSBCParser(BankStatementParser):
     banco = "HSBC"
 
     def parse(self, pdf_path: str):
-        # El PDF de HSBC guarda el texto en fuentes Type3 con códigos EBCDIC
-        # (cp037) y sin ToUnicode; sin decodificarlo el texto sale ilegible.
-        with abrir_pdf(pdf_path, codificacion_type3="cp037") as pdf:
-            texto = "\n".join(page.extract_text() or "" for page in pdf.pages)
+        texto = Texto_Estado_HSBC(pdf_path)
         df = ParserHSBC(texto).to_dataframe()
         df = df.rename(columns={"detalles": "descripcion", "retiros": "retiro", "abonos": "deposito"})
         return df[["fecha", "descripcion", "deposito", "retiro", "saldo"]]

@@ -26,7 +26,7 @@ pdfplumber de forma transparente.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 import pymupdf
@@ -37,7 +37,7 @@ try:  # métricas AFM de las 14 fuentes estándar, las mismas que usa pdfminer
 except ImportError:  # pragma: no cover
     _FONT_METRICS = {}
 
-__all__ = ["abrir_pdf", "DocumentoPDF", "PaginaPDF"]
+__all__ = ["abrir_pdf", "leer_texto_pdf", "DocumentoPDF", "PaginaPDF"]
 
 _DECIMALES = 3
 _REF = re.compile(r"\s*(\d+)\s+\d+\s+R")
@@ -464,3 +464,20 @@ def abrir_pdf(ruta, codificacion_type3: Optional[str] = None) -> DocumentoPDF:
     así y, sin esto, tanto pdfminer como MuPDF entregan basura.
     """
     return DocumentoPDF(ruta, codificacion_type3)
+
+
+def leer_texto_pdf(ruta, codificacion_type3: Optional[str] = None, por_pagina: bool = False) -> Union[str, List[str]]:
+    """Texto del PDF, igual al de ``pdfplumber``'s ``extract_text()`` pero leído con PyMuPDF.
+
+    Args:
+        ruta: ruta del PDF.
+        codificacion_type3: codec de Python con el que se decodifican las
+            fuentes Type3 sin ``ToUnicode`` (p. ej. ``"cp037"`` para los
+            estados de HSBC, que guardan el texto en EBCDIC). Sin él, ese
+            texto sale ilegible.
+        por_pagina: si es True regresa una lista con el texto de cada página;
+            si no, todo el texto unido con saltos de línea.
+    """
+    with abrir_pdf(ruta, codificacion_type3) as pdf:
+        paginas = [pagina.extract_text() or "" for pagina in pdf.pages]
+    return paginas if por_pagina else "\n".join(paginas)
