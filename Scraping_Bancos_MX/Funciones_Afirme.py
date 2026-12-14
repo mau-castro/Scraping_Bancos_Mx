@@ -1,12 +1,13 @@
 import pandas as pd
 import re
-import pdfplumber
+from ._pdf import abrir_pdf
+from ._tabla_chars import numerar_movimientos, unificar_por_movimiento, unificar_por_top
 
 from ._normalizacion import normalizar_columnas_estandar, montos_cero
 
 @montos_cero
 def Scrap_Estado_Afirme(ruta_archivo):
-    estado = pdfplumber.open(ruta_archivo)
+    estado = abrir_pdf(ruta_archivo)
     tabla = analizar_estados(estado)
     tabla2 = analisis_movimientos(tabla)
     return tabla2
@@ -36,77 +37,62 @@ def normalizar_tabla(df):
     df = df.drop(['Movimiento', 'OrigenContinuacion'], axis=1)
     return normalizar_columnas_estandar(df)
 
+def _concepto_movimiento(texto):
+    if re.search("CONCEPTO:", texto):
+        concepto = texto.split("CONCEPTO:")[1]
+        concepto = concepto.split("|")[0]
+        if "|HORA" in texto:
+            concepto = concepto.split("|HORA:")[0]
+        return concepto.replace("|", "")
+    elif " CON|CEPTO:" in texto:
+        return texto.split(" CON|CEPTO:")[1]
+    return texto.replace("|", "")
+
 def analisis_concepto(df):
-    df["ConceptoMovimiento"] = ""
-    for index,row in df.iterrows():
-        if re.search("CONCEPTO:",row["Concepto"]):
-            concepto = row["Concepto"].split("CONCEPTO:")[1]
-            concepto = concepto.split("|")[0]
-            if "|HORA" in row["Concepto"]:
-                concepto = concepto.split("|HORA:")[0]
-            try:
-                concepto = concepto.replace("|","")
-            except:
-                pass
-            df.loc[index,"ConceptoMovimiento"] = concepto
-        elif " CON|CEPTO:" in row["Concepto"]:
-            concepto = row["Concepto"].split(" CON|CEPTO:")[1]
-            df.loc[index,"ConceptoMovimiento"] = concepto
-        else:
-            concepto = row["Concepto"].replace("|","")
-            df.loc[index,"ConceptoMovimiento"] = concepto
+    df["ConceptoMovimiento"] = [_concepto_movimiento(t) for t in df["Concepto"]]
     return df
+
+def _institucion_contraparte(texto):
+    if re.search("SPEI", texto):
+        return texto.split("|")[1].split("-")[1]
+    elif re.search("OTRO BANCO", texto):
+        return "OTRO BANCO"
+    return "-"
 
 def analisis_institucion_contraparte(df):
-    df["InstitucionContraparte"] = ""
-    for index,row in df.iterrows():
-        if re.search("SPEI",row["Concepto"]):
-            texto = row["Concepto"].split("|")[1]
-            texto = texto.split("-")[1]
-            df.loc[index,"InstitucionContraparte"] = texto
-        elif re.search("OTRO BANCO",row["Concepto"]):
-            texto = "OTRO BANCO"
-            df.loc[index,"InstitucionContraparte"] = texto
-        else:
-            texto = "-"
-            df.loc[index,"InstitucionContraparte"] = texto
-
+    df["InstitucionContraparte"] = [_institucion_contraparte(t) for t in df["Concepto"]]
     return df
+
+def _contraparte(texto):
+    if re.search("DESTINATARIO", texto):
+        destinatario = texto.split("DESTINATARIO:")[1]
+        destinatario = destinatario.split("(DA")[0]
+        return destinatario.replace("|", "")
+    elif re.search("EMISOR:", texto):
+        return texto.split("EMISOR:")[1].split("|")[0]
+    cheque = "-"
+    banco = ""
+    return f"{cheque} {banco}"
 
 def analisis_contraparte(df):
-    df["Contraparte"] = ""
-    for index,row in df.iterrows():
-        if re.search("DESTINATARIO",row["Concepto"]):
-            destinatario =row["Concepto"].split("DESTINATARIO:")[1]
-            destinatario = destinatario.split("(DA")[0]
-            destinatario = destinatario.replace("|","")
-            df.loc[index,"Contraparte"] = destinatario
-        elif re.search("EMISOR:",row["Concepto"]):
-            emisor = row["Concepto"].split("EMISOR:")[1]
-            emisor = emisor.split("|")[0]
-            df.loc[index,"Contraparte"] = emisor
-        else:
-            cheque = "-"
-            banco = ""
-            df.loc[index,"Contraparte"] = f"{cheque} {banco}"
+    df["Contraparte"] = [_contraparte(t) for t in df["Concepto"]]
     return df
 
 
+def _tipo_movimiento(texto):
+    concepto = texto.split("|")[1]
+    if re.search("SPEI", concepto):
+        return "SPEI"
+    elif re.search("COM", concepto) and not re.search("IVA", concepto):
+        return "COMISION"
+    elif re.search("IVA", concepto):
+        return "IVACOMISION"
+    return "OTRO"
+    #Se busco el saber cuando identificar un pago y compra pero solo se tiene un estado de cuenta afirme por lo que solo se vieron
+    #estos casos
+
 def analisis_tipo_movimiento(df):
-    df["TipoMovimiento"] = ""
-    for index,row in df.iterrows():
-        conceptos = row["Concepto"].split("|")
-        concepto = conceptos[1]
-        if re.search("SPEI",concepto):
-            df.loc[index,"TipoMovimiento"] = "SPEI"
-        elif re.search("COM",concepto) and not re.search("IVA",concepto):
-            df.loc[index,"TipoMovimiento"] = "COMISION"
-        elif re.search("IVA",concepto):
-            df.loc[index,"TipoMovimiento"] = "IVACOMISION"
-        else:
-            df.loc[index,"TipoMovimiento"] = "OTRO"
-        #Se busco el saber cuando identificar un pago y compra pero solo se tiene un estado de cuenta afirme por lo que solo se vieron
-        #estos casos
+    df["TipoMovimiento"] = [_tipo_movimiento(t) for t in df["Concepto"]]
     return df
 
 def analizar_estados(estado):
@@ -200,12 +186,9 @@ def unificar_columna(top):
     return fila
 
 def unificar_columnas(columnas):
-    tops = columnas["Top"].unique()
     filas = []
-    for top in tops:
-        top = columnas[columnas["Top"] == top]
-        fila = unificar_columna(top)
-        filas.append(fila)
+    for top, (fecha, concepto, origen, deposito, retiro, saldo) in unificar_por_top(columnas, 6):
+        filas.append({"Fecha": fecha, "Concepto": concepto, "Origen": origen, "Deposito": deposito, "Retiro": retiro, "Saldo": saldo, "Top": top})
     filas = pd.DataFrame(filas)
     
     filas = filas.sort_values(by=["Top"])
@@ -236,14 +219,7 @@ def eliminar_movimientos_no_deseados(filas):
 
 
 def incluir_movimientos(df):
-    df = df.reset_index(drop=True)
-    df["Movimiento"] = 0
-    contador_movimiento = 0
-    for index, fila in df.iterrows():
-        if  re.match(r"\d{2}", fila["Fecha"]):
-            contador_movimiento += 1 
-        df.loc[index,"Movimiento"] = contador_movimiento
-    return df
+    return numerar_movimientos(df, r"\d{2}")
 
 def unificar_movimiento(df):
     df = df.copy()
@@ -258,7 +234,4 @@ def unificar_movimiento(df):
     return moviemiento
 
 def unificar_tabla(df):
-    movimientos_unificados = []
-    for movimiento in df["Movimiento"].unique():
-        movimientos_unificados.append(unificar_movimiento(df[df["Movimiento"]==movimiento]))
-    return pd.DataFrame(movimientos_unificados)
+    return unificar_por_movimiento(df, origen_continuacion=True)

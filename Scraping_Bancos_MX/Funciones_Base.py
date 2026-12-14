@@ -1,6 +1,6 @@
 import re
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 from ._normalizacion import montos_cero
 
@@ -18,7 +18,7 @@ def Scrap_Estado_Base(ruta_archivo: str) -> pd.DataFrame:
     """
     Extrae la tabla de movimientos de un estado de cuenta de Banco BASE.
     """
-    with pdfplumber.open(ruta_archivo) as pdf:
+    with abrir_pdf(ruta_archivo) as pdf:
         lineas = _extraer_lineas_movimientos(pdf)
     movimientos = _procesar_lineas(lineas)
 

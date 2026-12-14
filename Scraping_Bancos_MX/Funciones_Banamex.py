@@ -2,7 +2,7 @@ import re
 from datetime import date
 from typing import Optional
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 from ._normalizacion import montos_cero
 
@@ -165,7 +165,7 @@ def dist(a, b):
     return abs(a - b)
 
 def procesar_pdf(pdf_path):
-    with pdfplumber.open(pdf_path) as pdf:
+    with abrir_pdf(pdf_path) as pdf:
 
         if len(pdf.pages) == 0:
             raise Exception("El PDF está vacío.")

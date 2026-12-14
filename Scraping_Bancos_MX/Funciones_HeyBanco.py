@@ -1,12 +1,13 @@
 import pandas as pd
 import re
-import pdfplumber
+from ._pdf import abrir_pdf
+from ._tabla_chars import numerar_movimientos, unificar_por_movimiento, unificar_por_top
 
 from ._normalizacion import normalizar_columnas_estandar, montos_cero
 
 @montos_cero
 def Scrap_Estado_HeyBanco(ruta_archivo):
-    estado = pdfplumber.open(ruta_archivo)
+    estado = abrir_pdf(ruta_archivo)
     tabla = analizar_estados(estado)
     tabla2 = analisis_movimientos(tabla)
     return tabla2
@@ -32,74 +33,64 @@ def normalizar_tabla(df):
     df["Concepto"] = [compactar_descripcion(concepto) for concepto in df["Concepto"]]
     return normalizar_columnas_estandar(df)
 
+def _es_spei_int(texto):
+    return bool(re.search("INT SPEI", texto)) or (
+        bool(re.search("INT", texto)) and bool(re.search("SPEI", texto))
+    )
+
+
+def _concepto_movimiento(texto):
+    concepto = texto.split(",")[-1] if _es_spei_int(texto) else "-"
+    return concepto.replace("|", "")
+
+
 def analisis_concepto(df):
-    df["ConceptoMovimiento"] = ""
-    for index,row in df.iterrows():
-        concepto = "-"
-        if re.search("INT SPEI",row["Concepto"]):
-            concepto = row["Concepto"].split(",")[-1]
-        elif re.search("INT",row["Concepto"]) and re.search("SPEI",row["Concepto"]) and not re.search("INT SPEI",row["Concepto"]):
-            concepto = row["Concepto"].split(",")[-1]
-        try:
-            concepto = concepto.replace("|","")
-        except:
-            pass
-        df.loc[index,"ConceptoMovimiento"] = concepto
+    df["ConceptoMovimiento"] = [_concepto_movimiento(t) for t in df["Concepto"]]
     return df
+
+
+def _institucion_contraparte(texto):
+    banco = texto.split(",")[1] if _es_spei_int(texto) else "Sin Contraparte"
+    return banco.replace("|", "")
+
 
 def analisis_institucion_contraparte(df):
-    df["InstitucionContraparte"] = ""
-    for index,row in df.iterrows():
-        banco = "Sin Contraparte"
-        if re.search("INT SPEI",row["Concepto"]):
-            banco = row["Concepto"].split(",")[1]
-        elif re.search("INT",row["Concepto"]) and re.search("SPEI",row["Concepto"]) and not re.search("INT SPEI",row["Concepto"]):
-            banco = row["Concepto"].split(",")[1]
-        try:
-            banco = banco.replace("|","")
-        except:
-            pass
-        df.loc[index,"InstitucionContraparte"] = banco
-
+    df["InstitucionContraparte"] = [_institucion_contraparte(t) for t in df["Concepto"]]
     return df
+
+
+def _contraparte(texto):
+    concepto = "-"
+    if re.search("TRA", texto) and re.search("474174510", texto) and not re.search("IVA", texto) and not re.search("SPEI", texto):
+        separador = re.search(r"\d{2}/\d{2}/\d{4}.", texto)
+        concepto = texto.split(separador.group())[1]
+    elif _es_spei_int(texto):
+        concepto = texto.split(",")[3]
+    return concepto.replace("|", "")
 
 
 def analisis_contraparte(df):
-    df["Contraparte"] = ""
-    for index,row in df.iterrows():
-        concepto= "-"
-        if re.search("TRA",row["Concepto"]) and re.search("474174510",row["Concepto"]) and not re.search("IVA",row["Concepto"]) and not re.search("SPEI",row["Concepto"]):
-            separador = re.search(r"\d{2}/\d{2}/\d{4}.",row["Concepto"])
-            concepto = row["Concepto"].split(separador.group())[1]
-        elif re.search("INT SPEI",row["Concepto"]):
-            concepto = row["Concepto"].split(",")[3]
-        elif re.search("INT",row["Concepto"]) and re.search("SPEI",row["Concepto"]) and not re.search("INT SPEI",row["Concepto"]):
-            concepto = row["Concepto"].split(",")[3]
-        try:
-            concepto = concepto.replace("|","")
-        except:
-            pass
-        df.loc[index,"Contraparte"] = concepto
-
+    df["Contraparte"] = [_contraparte(t) for t in df["Concepto"]]
     return df
 
+
+def _tipo_movimiento(texto):
+    concepto = texto.split("|")[1]
+    if re.search("SPEI", concepto) and not re.search("IVA", concepto) and not re.search("COM.", concepto):
+        return "SPEI"
+    elif re.search("TRA", concepto) and re.search("PAGO", concepto, re.IGNORECASE) and not re.search("COM.", concepto):
+        return "PAGO"
+    elif re.search("omision", concepto) and not re.search("IVA", concepto):
+        return "COMISION"
+    elif re.search("IVA", concepto):
+        return "IVACOMISION"
+    elif re.search("RFC", concepto) or re.search("474174510", concepto):
+        return "COMPRA"
+    return "OTRO"
+
+
 def analisis_tipo_movimiento(df):
-    df["TipoMovimiento"] = ""
-    for index,row in df.iterrows():
-        conceptos = row["Concepto"].split("|")
-        concepto = conceptos[1]
-        if re.search("SPEI",concepto) and not re.search("IVA",concepto) and not re.search("COM.",concepto):
-            df.loc[index,"TipoMovimiento"] = "SPEI"
-        elif re.search("TRA",concepto) and  re.search("PAGO",concepto,re.IGNORECASE) and not re.search("COM.",concepto):
-            df.loc[index,"TipoMovimiento"] = "PAGO"
-        elif re.search("omision",concepto) and not re.search("IVA",concepto):
-            df.loc[index,"TipoMovimiento"] = "COMISION"
-        elif re.search("IVA",concepto):
-            df.loc[index,"TipoMovimiento"] = "IVACOMISION"
-        elif re.search("RFC",concepto) or re.search("474174510",concepto):
-            df.loc[index,"TipoMovimiento"] = "COMPRA"
-        else:
-            df.loc[index,"TipoMovimiento"] = "OTRO"
+    df["TipoMovimiento"] = [_tipo_movimiento(t) for t in df["Concepto"]]
     return df
 
 def analizar_estados(estado):
@@ -143,20 +134,10 @@ def unificar_movimiento(df):
     return moviemiento
 
 def unificar_tabla(df):
-    movimientos_unificados = []
-    for movimiento in df["Movimiento"].unique():
-        movimientos_unificados.append(unificar_movimiento(df[df["Movimiento"]==movimiento]))
-    return pd.DataFrame(movimientos_unificados)
+    return unificar_por_movimiento(df)
 
 def incluir_movimientos(df):
-    df = df.reset_index(drop=True)
-    df["Movimiento"] = 0
-    contador_movimiento = 0
-    for index, fila in df.iterrows():
-        if  re.match(r"\d{2}", fila["Fecha"]):
-            contador_movimiento += 1 
-        df.loc[index,"Movimiento"] = contador_movimiento
-    return df
+    return numerar_movimientos(df, r"\d{2}")
 
 
 def extraer_movimientos_pagina(pagina,texto):
@@ -175,9 +156,10 @@ def incluir_anio_mes(filas,texto):
     anio = periodo[-4:]
     mes = periodo[:-4]
     mes = anios[mes.upper()]
-    for index, fila in filas.iterrows():
-        if  re.match(r"\d{2}", fila["Fecha"]):
-            filas.loc[index,"Fecha"] = fila["Fecha"] + "/" + mes + "/" + str(anio)
+    filas["Fecha"] = [
+        fecha + "/" + mes + "/" + str(anio) if re.match(r"\d{2}", fecha) else fecha
+        for fecha in filas["Fecha"]
+    ]
 
 
 
@@ -222,12 +204,10 @@ def unificar_columna(top):
     return fila
 
 def unificar_columnas(columnas):
-    tops = columnas["Top"].unique()
     filas = []
-    for top in tops:
-        top = columnas[columnas["Top"] == top]
-        fila = unificar_columna(top)
-        filas.append(fila)
+    for top, (fecha, concepto, retiro, deposito, saldo) in unificar_por_top(columnas, 5):
+        # El estado imprime CARGOS (columna 2) antes que ABONOS (columna 3)
+        filas.append({"Fecha": fecha, "Concepto": concepto, "Origen": "", "Deposito": deposito, "Retiro": retiro, "Saldo": saldo, "Top": top})
     filas = pd.DataFrame(filas)
     
     filas = filas.sort_values(by=["Top"])

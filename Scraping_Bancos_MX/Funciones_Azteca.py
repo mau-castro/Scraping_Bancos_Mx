@@ -1,5 +1,5 @@
 import re
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 from ._normalizacion import montos_cero
 
@@ -68,7 +68,7 @@ def _limpiar_texto(texto):
     return re.sub(r'[\s|]+', ' ', texto).strip()
 
 def procesar_pdf(pdf_path):
-    with pdfplumber.open(pdf_path) as pdf:
+    with abrir_pdf(pdf_path) as pdf:
         movimientos = []
         for i, page in enumerate(pdf.pages):
             # Las líneas que no inician con fecha (descripción partida en varias

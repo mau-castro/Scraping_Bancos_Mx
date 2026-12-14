@@ -2,13 +2,14 @@ import re
 import time
 from typing import Any, Dict, List
 
-import pdfplumber
+from ._pdf import abrir_pdf
+import numpy as np
 import pandas as pd
 from ._normalizacion import montos_cero
 
 @montos_cero
 def Scrap_Estado_BBVA(ruta_archivo):
-    estado = pdfplumber.open(ruta_archivo)
+    estado = abrir_pdf(ruta_archivo)
     tabla = analizar_estados(estado)
     tabla2 = analisis_movimientos(tabla)
     tabla2 = tabla2[['Fecha', 'Concepto', 'Origen', 'Deposito', 'Retiro','Saldo']]
@@ -78,7 +79,20 @@ def identificar_campos(coordenada):
 
 def identificar_numero_de_linea(df):
     df = df.copy()  # Avoid modifying the original DataFrame
-    df["tipo"] = df["right"].apply(identificar_campos)
+    # Vectorizado de identificar_campos (mismas condiciones, en el mismo orden)
+    right = df["right"]
+    df["tipo"] = np.select(
+        [
+            (right <= 55) & (right >= 0),
+            (right <= 100) & (right >= 55),
+            (right <= 314) & (right >= 100),
+            (right <= 420) & (right >= 314),
+            (right <= 466) & (right >= 420),
+            (right <= 535) & (right > 466),
+        ],
+        ["Oper", "Fecha", "Descripcion", "Cargos", "Abono", "Saldo"],
+        default="-",
+    ).tolist()
     df['prev_top'] = df['top'].shift(1)
     condition = df['top'] > (df['prev_top'] + (df['height'] * 0.7))
     df['linea'] = condition.cumsum().fillna(0).astype(int)
@@ -101,16 +115,28 @@ def scrap_fila(fila):
     return {"Operacion": oper, "Fecha": fecha, "Descripcion": descripcion, "Cargo": cargo, "Abono": abono, "Saldo": saldo}
 
 def scrap_filas(df):
-    # Ensure "linea" is integer for proper grouping
-    df = df.copy()
-    df["linea"] = df["linea"].astype(int)
-    
-    # Use pandas groupby for vectorized operation: group by "linea", sort each group by "left", apply scrap_fila
-    filas = df.groupby("linea").apply(lambda group: scrap_fila(group.sort_values(by=["left"])))
-    
-    # Convert the resulting Series of dicts to a DataFrame
-    result_df = pd.DataFrame(list(filas))
-    return result_df
+    """Una fila por "linea": texto de cada campo (tipo) concatenado en orden
+    de "left". Equivale a ``df.groupby("linea").apply(lambda g:
+    scrap_fila(g.sort_values(by=["left"])))`` en una sola pasada; el orden por
+    left usa el mismo quicksort de NumPy que ``sort_values``."""
+    lineas = df["linea"].astype(int).to_numpy()
+    left = df["left"].to_numpy()
+    textos = df["Texto"].tolist()
+    tipos = df["tipo"].tolist()
+    grupos = {}
+    for i, linea in enumerate(lineas.tolist()):
+        grupos.setdefault(linea, []).append(i)
+    filas = []
+    for linea in sorted(grupos):
+        indices = np.asarray(grupos[linea])
+        campos = {}
+        for i in indices[np.argsort(left[indices], kind="quicksort")]:
+            campos.setdefault(tipos[i], []).append(textos[i])
+        campos = {k: "".join(v) for k, v in campos.items()}
+        filas.append({"Operacion": campos.get("Oper", ""), "Fecha": campos.get("Fecha", ""),
+                      "Descripcion": campos.get("Descripcion", ""), "Cargo": campos.get("Cargos", ""),
+                      "Abono": campos.get("Abono", ""), "Saldo": campos.get("Saldo", "")})
+    return pd.DataFrame(filas)
 
 
 def limpiar_primera_pagina(df):
@@ -198,60 +224,72 @@ def correccion_abono_cargo(df_movimientos):
     # Abono porque su primer dígito cae justo en el límite entre ambas. Si
     # ambas columnas tienen un número en la misma línea, es ese mismo monto
     # partido (una línea es cargo o abono, nunca ambos), así que se reúnen.
-    for index,fila in df_movimientos.iterrows(): #[+-]?([0-9]*[.])?[0-9]+
-        abono_temp = fila["Abono"].replace(",","")
-        abono_temp = abono_temp.replace(" ","")
-        cargo_temp = fila["Cargo"].replace(",","")
-        cargo_temp = cargo_temp.replace(" ","")
-        if is_number(abono_temp) and is_number(cargo_temp):
-                df_movimientos.at[index, "Abono"] = str(fila["Cargo"]) + str(fila["Abono"])
-                df_movimientos.at[index, "Cargo"] = ""
+    if df_movimientos.empty:
+        return df_movimientos
+    cargos = df_movimientos["Cargo"].tolist()
+    abonos = df_movimientos["Abono"].tolist()
+    cambio = False
+    for i, (cargo, abono) in enumerate(zip(cargos, abonos)):
+        if is_number(abono.replace(",", "").replace(" ", "")) and is_number(cargo.replace(",", "").replace(" ", "")):
+            abonos[i] = str(cargo) + str(abono)
+            cargos[i] = ""
+            cambio = True
+    if cambio:
+        df_movimientos["Abono"] = abonos
+        df_movimientos["Cargo"] = cargos
     return df_movimientos
 
 def unificar_tabla(df):
-
-    df = df.copy()
-    movimientos = df["Movimiento"].max()
-    lista_movimientos = []
-    for i in df["Movimiento"].unique():
-        tabla_temporal = df[df["Movimiento"] == i]
-        movimiento = unificar_movimientos(tabla_temporal)
-        lista_movimientos.append(movimiento)
-    return pd.DataFrame(lista_movimientos)
+    # Una fila por movimiento (en orden de aparición); equivale a aplicar
+    # unificar_movimientos a df[df["Movimiento"] == i] para cada i.
+    columnas = list(df.columns)
+    filas = list(df.itertuples(index=False, name=None))
+    grupos = {}
+    for fila, movimiento in zip(filas, df["Movimiento"].tolist()):
+        grupos.setdefault(movimiento, []).append(fila)
+    return pd.DataFrame([_unificar_filas(grupo, columnas) for grupo in grupos.values()])
 
 def inicializar_movimientos(df_movimientos):
-    df_movimientos["Movimiento"] = 0
-    numero_movimiento = 0
-    for i in range(0,df_movimientos.shape[0]):
-        operacion = df_movimientos.iloc[i,0]
-        if re.search(r"\d{1,2}\/\w{3}",operacion):
-            numero_movimiento += 1
-        df_movimientos.iloc[i,df_movimientos.columns.get_loc("Movimiento")] = numero_movimiento
+    if df_movimientos.shape[0] == 0:
+        df_movimientos["Movimiento"] = 0
+        return df_movimientos
+    regex = re.compile(r"\d{1,2}\/\w{3}")
+    inicia = [1 if regex.search(op) else 0 for op in df_movimientos.iloc[:, 0]]
+    df_movimientos["Movimiento"] = np.cumsum(inicia, dtype=np.int64)
     return df_movimientos
 
 def unificar_movimientos(df):
-    df = df.copy()
+    return _unificar_filas(list(df.itertuples(index=False, name=None)), list(df.columns))
+
+def _unificar_filas(filas, columnas):
+    i_fecha = columnas.index("Fecha")
+    i_desc = columnas.index("Descripcion")
+    i_cargo = columnas.index("Cargo")
+    i_abono = columnas.index("Abono")
+    i_saldo = columnas.index("Saldo")
+    i_mov = columnas.index("Movimiento")
     descripcion = ""
-    for pos,(index,fila) in enumerate(df.iterrows()):
+    for pos, fila in enumerate(filas):
         # El texto que empieza a la izquierda de la columna de descripción cae en la celda
         # "Fecha" (código de operación en la 1a línea, p. ej. "CB" + "1 IVA...", o las
         # primeras letras de la línea de continuación, p. ej. "Re" + "f. P0Q6..."), y el
         # que desborda a la derecha cae en Cargo/Abono en las líneas de continuación.
         # Se reconstruye la línea completa en orden de lectura (sin el año agregado).
-        izq = re.sub(r"\/\d{4}$", "", fila["Fecha"])
+        izq = re.sub(r"\/\d{4}$", "", fila[i_fecha])
         if pos == 0:
-            linea = re.sub(r"^\s*\d{0,2}\/[A-Za-z]{3}", "", izq) + fila["Descripcion"]
+            linea = re.sub(r"^\s*\d{0,2}\/[A-Za-z]{3}", "", izq) + fila[i_desc]
         else:
-            der = "".join(c for c in (fila["Cargo"], fila["Abono"])
+            der = "".join(c for c in (fila[i_cargo], fila[i_abono])
                           if not re.fullmatch(r"\s*[\d,]+\.\d{2}\s*", c))
-            linea = izq + fila["Descripcion"] + der
+            linea = izq + fila[i_desc] + der
         descripcion = descripcion + "|" + linea
 
     # Todas las líneas de continuación ya van en "Descripcion"
     referencia = ""
-    moviemiento = {"Operacion":df.iloc[0,0],"Fecha":df.iloc[0,1],"Descripcion":descripcion,"Referencia":referencia, "Cargo":df.iloc[0,3],"Abono":df.iloc[0,4],
+    primera = filas[0]
+    moviemiento = {"Operacion":primera[0],"Fecha":primera[1],"Descripcion":descripcion,"Referencia":referencia, "Cargo":primera[3],"Abono":primera[4],
                    # El saldo se imprime solo en algunas líneas del movimiento (a veces no en la primera)
-                   "Saldo":next((s for s in df["Saldo"] if str(s).strip()), ""),"Movimiento":df["Movimiento"].iloc[0]}
+                   "Saldo":next((f[i_saldo] for f in filas if str(f[i_saldo]).strip()), ""),"Movimiento":primera[i_mov]}
     return moviemiento
 
 def extraer_fecha_primera_pagina(pagina):
@@ -347,84 +385,67 @@ def normalizar_tabla(df):
     return df
 
 
-def analisis_concepto(df):
-    df["ConceptoMovimiento"] = ""
-    for index,row in df.iterrows():
-        descripciones = row["Descripcion"]
-        descripcion= "-"
-        tipo = row["TipoMovimiento"]
-        if re.search("SPEI",tipo):
-            contador_concepto = descripciones.count("|")
-            if contador_concepto > 2:
-                descripcion = descripciones.split("|")[2]
-                if re.search(r"\d{7}",descripcion):
-                    descripcion = descripcion.replace(re.search(r"\d{7}",descripcion).group(),"")
-        df.loc[index,"ConceptoMovimiento"] = descripcion
+def _concepto_movimiento(descripciones, tipo):
+    descripcion = "-"
+    if re.search("SPEI", tipo):
+        if descripciones.count("|") > 2:
+            descripcion = descripciones.split("|")[2]
+            if re.search(r"\d{7}", descripcion):
+                descripcion = descripcion.replace(re.search(r"\d{7}", descripcion).group(), "")
+    return descripcion
 
+def analisis_concepto(df):
+    df["ConceptoMovimiento"] = [_concepto_movimiento(d, t) for d, t in zip(df["Descripcion"], df["TipoMovimiento"])]
     return df
+
+def _institucion_contraparte(descripcion):
+    concepto = descripcion.split("|")[1]
+    if re.search("SPEI RECIBIDO", concepto):
+        return concepto.replace("SPEI RECIBIDO", "")
+    elif re.search("SPEI ENVIADO", concepto):
+        return concepto.replace("SPEI ENVIADO", "")
+    elif re.search("SPEI DEVUELTO", concepto):
+        return concepto.replace("SPEI DEVUELTO", "")
+    return "Sin Contraparte"
 
 def analisis_institucion_contraparte(df):
-    df["InstitucionContraparte"] = ""
-    for index,row in df.iterrows():
-        conceptos= row["Descripcion"].split("|")
-        tipo = row["TipoMovimiento"]
-        banco = "Sin Contraparte"
-        concepto = conceptos[1]
-        if re.search("SPEI RECIBIDO",concepto):
-            banco = concepto.replace("SPEI RECIBIDO","")
-        elif re.search("SPEI ENVIADO",concepto):
-            banco = concepto.replace("SPEI ENVIADO","")
-        elif re.search("SPEI DEVUELTO",concepto):
-            banco = concepto.replace("SPEI DEVUELTO","")
-        df.loc[index,"InstitucionContraparte"] = banco
+    df["InstitucionContraparte"] = [_institucion_contraparte(d) for d in df["Descripcion"]]
     return df
-            
-            
-            
 
-
+def _contraparte(concepto, tipo):
+    if re.search("SPEI", tipo):
+        if concepto.count("|") > 2:
+            return concepto.split("|")[-1]
+        return "SPEI CON ERROR"
+    elif re.search("COMPRA", tipo):
+        return concepto.split("|")[1]
+    elif re.search("PAGO", concepto) and re.search("TERCERO", concepto):
+        if re.search(r"\w{4} \d{10}", concepto):
+            return re.search(r"\w{4} \d{10}", concepto).group()
+    return "-"
 
 def analisis_contraparte(df):
-    df["Contraparte"] = ""
-    for index,row in df.iterrows():
-        concepto = row["Descripcion"]
-        tipo = row["TipoMovimiento"]
-        contraparte="-"
-
-        if re.search("SPEI",tipo) :
-            contador_concepto = concepto.count("|")
-            if contador_concepto > 2:
-                contraparte = concepto.split("|")[-1]
-            else:
-                contraparte = "SPEI CON ERROR"
-        elif re.search("COMPRA",tipo):
-            contraparte = concepto.split("|")[1]
-        elif re.search("PAGO",concepto) and re.search("TERCERO",concepto):
-            if re.search(r"\w{4} \d{10}",concepto):
-                contraparte = re.search(r"\w{4} \d{10}",concepto).group()
-
-        df.loc[index,"Contraparte"] = contraparte
+    df["Contraparte"] = [_contraparte(d, t) for d, t in zip(df["Descripcion"], df["TipoMovimiento"])]
     return df
 
+def _tipo_movimiento(descripcion):
+    concepto = descripcion.split("|")[1]
+    if re.search("SPEI", concepto):
+        return "SPEI"
+    elif re.search("DEPOSITO", concepto):
+        return "DEPOSITO"
+    elif re.search("PAGO", concepto):
+        return "PAGO"
+    elif re.search("RFC", descripcion):
+        return "COMPRA"
+    elif re.search("COM", descripcion) and not re.search("IVA", concepto):
+        return "COMISION"
+    elif re.search("IVA", descripcion):
+        return "IVACOMISION"
+    return "OTRO"
+
 def analisis_tipo_movimiento(df):
-    df["TipoMovimiento"] = ""
-    for index,row in df.iterrows():
-         
-        concepto = row["Descripcion"].split("|")[1]
-        if re.search("SPEI",concepto):
-            df.loc[index,"TipoMovimiento"] = "SPEI"
-        elif re.search("DEPOSITO",concepto):
-            df.loc[index,"TipoMovimiento"] = "DEPOSITO"
-        elif re.search("PAGO",concepto):
-            df.loc[index,"TipoMovimiento"] = "PAGO"
-        elif re.search("RFC",row["Descripcion"]):
-            df.loc[index,"TipoMovimiento"] = "COMPRA"
-        elif re.search("COM",row["Descripcion"]) and not re.search("IVA",concepto):
-            df.loc[index,"TipoMovimiento"] = "COMISION"
-        elif re.search("IVA",row["Descripcion"]):
-            df.loc[index,"TipoMovimiento"] = "IVACOMISION"
-        else:
-            df.loc[index,"TipoMovimiento"] = "OTRO"
+    df["TipoMovimiento"] = [_tipo_movimiento(d) for d in df["Descripcion"]]
     return df
 
 

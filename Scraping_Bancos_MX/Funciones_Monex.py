@@ -17,7 +17,7 @@ Las demás divisas simplemente no se incluyen en el resultado.
 
 import re
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 from ._normalizacion import montos_cero
 
@@ -154,7 +154,7 @@ def Scrap_Estado_Monex(ruta_archivo: str) -> pd.DataFrame:
     pd.DataFrame
         DataFrame con columnas: fecha, descripcion, deposito, retiro, saldo.
     """
-    with pdfplumber.open(ruta_archivo) as pdf:
+    with abrir_pdf(ruta_archivo) as pdf:
         anio = _extraer_anio_periodo(pdf)
         encabezado_objetivo = _elegir_divisa_objetivo(pdf)
         if encabezado_objetivo is None:

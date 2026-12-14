@@ -1,6 +1,9 @@
 import pandas as pd
 import re
-import pdfplumber
+from operator import itemgetter
+
+import pymupdf
+from pdfplumber.utils.clustering import cluster_objects
 from ._normalizacion import montos_cero
 
 MARCADORES_CORTE_TEXTO = ["SALDO TOTAL*", "TOTAL DE MOVIMIENTOS EN EL PERIODO", "RESUMEN DEL PERIODO"]
@@ -28,7 +31,7 @@ def _buscar_anio_periodo(texto: str) -> str | None:
 
 @montos_cero
 def Scrap_Estado_BanBajio(ruta_archivo):
-    with pdfplumber.open(ruta_archivo) as estado:
+    with pymupdf.open(ruta_archivo) as estado:
         tabla = analizar_estado(estado)
     tabla = analisis_movimientos(tabla)
     tabla = formatear_tabla(tabla)
@@ -82,7 +85,45 @@ def formatear_tabla(df):
     df = df[['fecha', 'descripcion', 'deposito', 'retiro', 'saldo']]
     return df
 
+def _texto_pagina(pagina, x_tolerance=3, y_tolerance=3):
+    """Texto de la página, equivalente a ``pdfplumber.Page.extract_text_simple()``.
+
+    Usa los caracteres reales del stream (``get_texttrace``; ``get_text`` mete
+    espacios sintéticos que cambian el texto) y reproduce el agrupado por línea
+    (tolerancia en ``top``) y el criterio de espacio por hueco en ``x`` de
+    pdfplumber, ~25x más rápido que pdfminer.
+    """
+    if pagina.rotation:
+        return _texto_pagina_pdfplumber(pagina)
+    caracteres = [
+        {"text": chr(unicode), "x0": bbox[0], "x1": bbox[2], "top": bbox[1]}
+        for span in pagina.get_texttrace()
+        for unicode, _glyph, _origen, bbox in span["chars"]
+    ]
+    lineas = []
+    for grupo in cluster_objects(caracteres, itemgetter("top"), y_tolerance):
+        linea = ""
+        ultimo_x1 = None
+        for c in sorted(grupo, key=itemgetter("x0")):
+            if ultimo_x1 is not None and c["x0"] > ultimo_x1 + x_tolerance:
+                linea += " "
+            ultimo_x1 = c["x1"]
+            linea += c["text"]
+        lineas.append(linea)
+    return "\n".join(lineas)
+
+
+def _texto_pagina_pdfplumber(pagina):
+    """Fallback para páginas rotadas: delega en pdfplumber (más lento)."""
+    import pdfplumber
+
+    with pdfplumber.open(pagina.parent.name) as pdf:
+        pag = pdf.pages[pagina.number]
+        return pag.extract_text_simple() or pag.extract_text() or ""
+
+
 def extraer_movimientos_primera_pagina(pagina):
+    """Compatibilidad: recibe una página de pdfplumber."""
     texto_pagina = pagina.extract_text_simple() or pagina.extract_text() or ""
 
     return _extraer_movimientos_desde_texto(texto_pagina)
@@ -224,17 +265,33 @@ def unificar_tabla(movimmientos):
     return tabla[["Descripcion", "Movimiento", "Monto", "Saldo", "SaldoInicial"]]
 
 def extraer_movimientos_estado_de_cuenta(estado):
+    """Movimientos del estado de cuenta (``estado``: pymupdf.Document).
+
+    El texto se extrae página por página y se corta al terminar la tabla de
+    movimientos; las páginas posteriores (fiscal, etc.) ya no se procesan.
+    """
     movimientos = []
     en_tabla = False
+    textos = {}
 
-    textos_paginas = [pag.extract_text_simple() or pag.extract_text() or "" for pag in estado.pages]
+    def texto(i):
+        if i not in textos:
+            textos[i] = _texto_pagina(estado[i])
+        return textos[i]
+
     anio_fallback = None
-    for texto_pagina in textos_paginas:
-        anio_fallback = _buscar_anio_periodo(texto_pagina)
-        if anio_fallback:
-            break
+    fallback_calculado = False
 
-    for texto_pagina in textos_paginas:
+    for i in range(len(estado)):
+        texto_pagina = texto(i)
+        if not fallback_calculado and not _buscar_anio_periodo(texto_pagina):
+            # Solo si la página no trae su propio año se busca el primero del
+            # documento (mismo criterio que antes, pero sin leer todo por adelantado).
+            for j in range(len(estado)):
+                anio_fallback = _buscar_anio_periodo(texto(j))
+                if anio_fallback:
+                    break
+            fallback_calculado = True
         movs = _extraer_movimientos_desde_texto(texto_pagina, anio_fallback)
         if movs:
             en_tabla = True

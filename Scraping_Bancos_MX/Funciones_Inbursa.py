@@ -2,14 +2,15 @@ import re
 from dataclasses import dataclass
 from typing import List, Dict, Optional
 
-import pdfplumber
+from ._pdf import abrir_pdf
+from ._tabla_chars import numerar_movimientos, unificar_por_movimiento, unificar_por_top
 import pandas as pd
 
 from ._normalizacion import normalizar_columnas_estandar, montos_cero
 
 @montos_cero
 def Scrap_Estado_Inbursa(ruta_archivo):
-    estado = pdfplumber.open(ruta_archivo)
+    estado = abrir_pdf(ruta_archivo)
     tabla = analizar_estados(estado)
     tabla2 = analisis_movimientos(tabla)
     return tabla2
@@ -39,60 +40,39 @@ def normalizar_tabla(df):
     df = df.drop(['Movimiento', 'OrigenContinuacion'], axis=1)
     return normalizar_columnas_estandar(df)
 
-def analisis_concepto(df):
-    df["ConceptoMovimiento"] = ""
-    for index,row in df.iterrows():
-        concepto = "-"
-        if re.search("TRANSFERENCIA SPEI",row["Concepto"]) or re.search("DEPOSITO SPEI",row["Concepto"]) :
-            conceptos = row["Concepto"].split("|")
-            concepto = conceptos[4]
-        df.loc[index,"ConceptoMovimiento"] = concepto    
+def _es_spei(texto):
+    return bool(re.search("TRANSFERENCIA SPEI", texto) or re.search("DEPOSITO SPEI", texto))
 
+def analisis_concepto(df):
+    df["ConceptoMovimiento"] = [t.split("|")[4] if _es_spei(t) else "-" for t in df["Concepto"]]
     return df
 
+def _sin_digitos(texto):
+    return ''.join([i for i in texto if not i.isdigit()])
+
 def analisis_institucion_contraparte(df):
-    df["InstitucionContraparte"] = ""
-    for index,row in df.iterrows():
-        banco = "-"
-        if re.search("TRANSFERENCIA SPEI",row["Concepto"]) or re.search("DEPOSITO SPEI",row["Concepto"]) :
-            bancos = row["Concepto"].split("|")
-            banco = bancos[3]
-            banco = ''.join([i for i in banco if not i.isdigit()])
-
-        df.loc[index,"InstitucionContraparte"] = banco
-
+    df["InstitucionContraparte"] = [_sin_digitos(t.split("|")[3]) if _es_spei(t) else "-" for t in df["Concepto"]]
     return df
 
 
 def analisis_contraparte(df):
-    df["Contraparte"] = ""
-    for index,row in df.iterrows():
-        concepto = "Sin Contraparte"
-        if re.search("TRANSFERENCIA SPEI",row["Concepto"]) or re.search("DEPOSITO SPEI",row["Concepto"]) :
-            conceptos = row["Concepto"].split("|")
-            concepto = conceptos[2]
-            concepto = ''.join([i for i in concepto if not i.isdigit()])
-
-        df.loc[index,"Contraparte"] = concepto
-
+    df["Contraparte"] = [_sin_digitos(t.split("|")[2]) if _es_spei(t) else "Sin Contraparte" for t in df["Concepto"]]
     return df
 
+def _tipo_movimiento(texto):
+    concepto = texto.split("|")[1]
+    if re.search("SPEI", concepto) and not re.search("IVA", concepto) and not re.search("COMISION", concepto):
+        return "SPEI"
+    elif re.search("COMISION SPEI", concepto) and not re.search("IVA", concepto):
+        return "COMISION"
+    elif re.search("IVA", concepto):
+        return "IVACOMISION"
+    elif re.search("MX", concepto):
+        return "COMPRA"
+    return "OTRO"
+
 def analisis_tipo_movimiento(df):
-    df["TipoMovimiento"] = ""
-    for index,row in df.iterrows():
-        conceptos = row["Concepto"].split("|")
-        concepto = conceptos[1]
-        contador_pip =concepto.count("|")
-        if re.search("SPEI",concepto) and not re.search("IVA",concepto) and not re.search("COMISION",concepto):
-            df.loc[index,"TipoMovimiento"] = "SPEI"
-        elif re.search("COMISION SPEI",concepto) and not re.search("IVA",concepto):
-            df.loc[index,"TipoMovimiento"] = "COMISION"
-        elif re.search("IVA",concepto) :
-            df.loc[index,"TipoMovimiento"] = "IVACOMISION"
-        elif re.search("MX",concepto):
-            df.loc[index,"TipoMovimiento"] = "COMPRA"
-        else:
-            df.loc[index,"TipoMovimiento"] = "OTRO"
+    df["TipoMovimiento"] = [_tipo_movimiento(t) for t in df["Concepto"]]
     return df
 
 def analizar_estados(estado):
@@ -189,12 +169,10 @@ def unificar_columna(top):
     return fila
 
 def unificar_columnas(columnas):
-    tops = columnas["Top"].unique()
     filas = []
-    for top in tops:
-        top = columnas[columnas["Top"] == top]
-        fila = unificar_columna(top)
-        filas.append(fila)
+    # Columna 3 = CARGOS (retiro), columna 4 = ABONOS (deposito); ver unificar_columna.
+    for top, (fecha, origen, concepto, retiro, deposito, saldo) in unificar_por_top(columnas, 6):
+        filas.append({"Fecha": fecha, "Concepto": concepto, "Origen": origen, "Deposito": deposito, "Retiro": retiro, "Saldo": saldo, "Top": top})
     filas = pd.DataFrame(filas)
     
     filas = filas.sort_values(by=["Top"])
@@ -232,15 +210,7 @@ def eliminar_movimientos_no_deseados(filas):
 
 
 def incluir_movimientos(df):
-    df = df.reset_index(drop=True)
-    df["Movimiento"] = 0
-    contador_movimiento = 0
-    for index, fila in df.iterrows():
-        if  re.match(r"\w{3}\.\s*\d{2}", fila["Fecha"]):
-            contador_movimiento += 1 
-        
-        df.loc[index,"Movimiento"] = contador_movimiento
-    return df
+    return numerar_movimientos(df, r"\w{3}\.\s*\d{2}")
 
 def unificar_movimiento(df):
     df = df.copy()
@@ -255,10 +225,7 @@ def unificar_movimiento(df):
     return moviemiento
 
 def unificar_tabla(df):
-    movimientos_unificados = []
-    for movimiento in df["Movimiento"].unique():
-        movimientos_unificados.append(unificar_movimiento(df[df["Movimiento"]==movimiento]))
-    return pd.DataFrame(movimientos_unificados)
+    return unificar_por_movimiento(df, origen_continuacion=True)
 
 @dataclass
 class InbursaExtractor:
@@ -310,7 +277,7 @@ class InbursaExtractor:
     # -------------------------
     def _read_pdf_text(self, pdf_path: str) -> List[str]:
         all_text: List[str] = []
-        with pdfplumber.open(pdf_path) as pdf:
+        with abrir_pdf(pdf_path) as pdf:
             for page in pdf.pages:
                 all_text.append(page.extract_text() or "")
         return all_text
