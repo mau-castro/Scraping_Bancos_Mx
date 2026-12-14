@@ -121,12 +121,26 @@ df_mp = extractor.run("mercadopago_statement.pdf")
 extractor = NuTableExtractor()
 df_nu = extractor.to_dataframe("nu_statement.pdf")
 
-# HSBC (requires text extraction first)
-import pdfplumber
-with pdfplumber.open("hsbc_statement.pdf") as pdf:
-    text = "\n".join(page.extract_text() or "" for page in pdf.pages)
-    parser = ParserHSBC(text)
-    df_hsbc = parser.to_dataframe()
+# HSBC (read the text first, then parse it)
+from Scraping_Bancos_MX import Texto_Estado_HSBC
+text = Texto_Estado_HSBC("hsbc_statement.pdf")
+df_hsbc = ParserHSBC(text).to_dataframe()
+```
+
+### Reading the PDF text
+
+HSBC statements store their text in Type3 fonts whose character codes are
+EBCDIC (`cp037`) and carry no Unicode map, so `pdfplumber` (or any reader)
+returns unreadable text for them. `Texto_Estado_HSBC` decodes it:
+
+```python
+from Scraping_Bancos_MX import Texto_Estado_HSBC, leer_texto_pdf
+
+texto = Texto_Estado_HSBC("hsbc_statement.pdf")                     # one string
+paginas = Texto_Estado_HSBC("hsbc_statement.pdf", por_pagina=True)  # list, one item per page
+
+# Generic version, for any PDF that uses the same kind of encoding
+texto = leer_texto_pdf("statement.pdf", codificacion_type3="cp037")
 ```
 
 ## Unified Interface (optional)

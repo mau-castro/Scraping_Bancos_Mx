@@ -28,6 +28,7 @@ from .Funciones_Intercam import *
 from .Funciones_Multiva import *
 from .Funciones_Monex import *
 
+from ._pdf import leer_texto_pdf
 from .base import BankStatementParser
 from .models import Movimiento, EstadoCuenta
 from .parsers import (
@@ -70,6 +71,8 @@ __all__ = [
     "Scrap_Estado_Banamex",
     "Scrap_Estado_Azteca",
     "ParserHSBC",
+    "Texto_Estado_HSBC",
+    "leer_texto_pdf",
     "EstadoCuentaMovimientosExtractor",
     "NuTableExtractor",
     "BancoppelMovimientosExtractor",

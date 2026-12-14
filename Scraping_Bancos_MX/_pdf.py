@@ -26,7 +26,7 @@ pdfplumber de forma transparente.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 import pymupdf
@@ -37,7 +37,7 @@ try:  # métricas AFM de las 14 fuentes estándar, las mismas que usa pdfminer
 except ImportError:  # pragma: no cover
     _FONT_METRICS = {}
 
-__all__ = ["abrir_pdf", "DocumentoPDF", "PaginaPDF"]
+__all__ = ["abrir_pdf", "leer_texto_pdf", "DocumentoPDF", "PaginaPDF"]
 
 _DECIMALES = 3
 _REF = re.compile(r"\s*(\d+)\s+\d+\s+R")
@@ -151,6 +151,15 @@ class _MetricasFuentes:
             return "/Ordering(Identity)" in texto.replace(" ", "")
         return False
 
+    def fuentes_type3_sin_unicode(self, pagina: pymupdf.Page) -> set:
+        """Nombres de fuentes Type3 sin ``ToUnicode`` (su texto solo es legible
+        si se conoce la codificación de los códigos de carácter)."""
+        return {
+            _nombre_sin_subset(f[3])
+            for f in pagina.get_fonts(full=True)
+            if f[0] and f[2] == "Type3" and self._clave(f[0], "ToUnicode")[0] == "null"
+        }
+
     def fuentes_cid_seguras(self, pagina: pymupdf.Page) -> set:
         """Nombres de fuente cuyos glifos sin Unicode pdfminer reporta igual que MuPDF."""
         seguras, inseguras = set(), set()
@@ -190,8 +199,12 @@ def _mismo_span(glifos, previo) -> bool:
     return True
 
 
-def _caracteres(pagina: pymupdf.Page, metricas: _MetricasFuentes, doctop0: float, numero: int) -> List[Dict[str, Any]]:
+def _caracteres(pagina: pymupdf.Page, metricas: _MetricasFuentes, doctop0: float, numero: int,
+                codificacion_type3: Optional[str] = None) -> List[Dict[str, Any]]:
     descents = metricas.por_nombre(pagina)
+    # Fuentes cuyo texto se decodifica desde el código de carácter (en Type3,
+    # MuPDF reporta el código como gid) con ``codificacion_type3``.
+    decodificar = metricas.fuentes_type3_sin_unicode(pagina) if codificacion_type3 else set()
     # Se juntan las coordenadas sin redondear y se redondean al final, de una
     # vez con NumPy (round() por carácter era la mitad del tiempo).
     textos: List[str] = []
@@ -223,7 +236,10 @@ def _caracteres(pagina: pymupdf.Page, metricas: _MetricasFuentes, doctop0: float
         n = len(glifos)
         fuentes.extend([span["font"]] * n)
         rectos.extend([upright] * n)
-        textos.extend([chr(g[0]) if g[0] != 0xFFFD else f"(cid:{g[1]})" for g in glifos])
+        if decodificar and _fuente_en(span["font"], decodificar):
+            textos.extend([bytes([g[1] & 0xFF]).decode(codificacion_type3, errors="replace") for g in glifos])
+        else:
+            textos.extend([chr(g[0]) if g[0] != 0xFFFD else f"(cid:{g[1]})" for g in glifos])
 
         if cx == 1.0 and cy == 0.0:
             # Camino rápido (texto horizontal, la inmensa mayoría): mismas
@@ -323,7 +339,8 @@ class PaginaPDF:
         if self._plumber is not None:
             return self._plumber.chars
         if self._chars is None:
-            chars = _caracteres(self._pagina, self._documento._metricas, self._doctop0, self.page_number)
+            chars = _caracteres(self._pagina, self._documento._metricas, self._doctop0, self.page_number,
+                                self._documento._codificacion_type3)
             sin_unicode = {c["fontname"] for c in chars if c["text"].startswith("(cid:")}
             if sin_unicode:
                 seguras = self._documento._metricas.fuentes_cid_seguras(self._pagina)
@@ -400,7 +417,8 @@ class _Recorte:
 class DocumentoPDF:
     """Subconjunto de ``pdfplumber.PDF`` respaldado por PyMuPDF."""
 
-    def __init__(self, ruta):
+    def __init__(self, ruta, codificacion_type3: Optional[str] = None):
+        self._codificacion_type3 = codificacion_type3
         self._ruta = ruta
         self._doc = pymupdf.open(ruta)
         self._metricas = _MetricasFuentes(self._doc)
@@ -437,6 +455,29 @@ class DocumentoPDF:
         self.close()
 
 
-def abrir_pdf(ruta) -> DocumentoPDF:
-    """Reemplazo de ``pdfplumber.open`` para los extractores (ver docstring del módulo)."""
-    return DocumentoPDF(ruta)
+def abrir_pdf(ruta, codificacion_type3: Optional[str] = None) -> DocumentoPDF:
+    """Reemplazo de ``pdfplumber.open`` para los extractores (ver docstring del módulo).
+
+    ``codificacion_type3``: codec de Python (p. ej. ``"cp037"``, EBCDIC) con el
+    que se decodifican los códigos de carácter de fuentes Type3 sin
+    ``ToUnicode``. Algunos PDFs generados en mainframe (HSBC) guardan el texto
+    así y, sin esto, tanto pdfminer como MuPDF entregan basura.
+    """
+    return DocumentoPDF(ruta, codificacion_type3)
+
+
+def leer_texto_pdf(ruta, codificacion_type3: Optional[str] = None, por_pagina: bool = False) -> Union[str, List[str]]:
+    """Texto del PDF, igual al de ``pdfplumber``'s ``extract_text()`` pero leído con PyMuPDF.
+
+    Args:
+        ruta: ruta del PDF.
+        codificacion_type3: codec de Python con el que se decodifican las
+            fuentes Type3 sin ``ToUnicode`` (p. ej. ``"cp037"`` para los
+            estados de HSBC, que guardan el texto en EBCDIC). Sin él, ese
+            texto sale ilegible.
+        por_pagina: si es True regresa una lista con el texto de cada página;
+            si no, todo el texto unido con saltos de línea.
+    """
+    with abrir_pdf(ruta, codificacion_type3) as pdf:
+        paginas = [pagina.extract_text() or "" for pagina in pdf.pages]
+    return paginas if por_pagina else "\n".join(paginas)
