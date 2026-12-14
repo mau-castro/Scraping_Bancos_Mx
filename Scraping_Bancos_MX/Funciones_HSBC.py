@@ -24,6 +24,9 @@ class ParserHSBC:
     """
 
     HEADER_END: Pattern = re.compile(r'^Saldo$')
+    # Encabezado de la tabla en una sola línea (texto del PDF):
+    # "Día Descripción Retiro/Cargo Depósito/Abono Saldo"
+    HEADER_LINEA: Pattern = re.compile(r'Dep[oó]sito/Abono\s+Saldo$', flags=re.IGNORECASE)
     STOP: Pattern = re.compile(r'^(Emitido por:|CoDi)', flags=re.IGNORECASE)
     ROW_START: Pattern = re.compile(r'^(0[1-9]|[12]\d|3[01])\s+(\S.*)$')
     MONEY: Pattern = re.compile(r'\$\s*(\d[\d,\s]*(?:\.\s*\d[\d\s]*)?)')
@@ -33,7 +36,7 @@ class ParserHSBC:
     SALDO_INICIAL: Pattern = re.compile(
         r'Saldo\s+Inicial(?:\s+del)?\s+(?:Periodo\s+)?\$\s*([\d,]+\.\d{2})', flags=re.IGNORECASE)
     PERIODO: Pattern = re.compile(
-        r'Periodo\s+del\s+(\d{2})/(\d{2})/(\d{4})\s*al\s*(\d{2})/(\d{2})/(\d{4})', flags=re.IGNORECASE)
+        r'Per[ií]odo\s+del\s+(\d{2})/(\d{2})/(\d{4})\s*al\s*(\d{2})/(\d{2})/(\d{4})', flags=re.IGNORECASE)
     CARGO: Pattern = re.compile(r'\b(CGO|CARGO|RETIRO|POLIZA|PAGO\s+DE\s+TARJETA|COMISION)', flags=re.IGNORECASE)
     ABONO: Pattern = re.compile(r'\b(ABONO|NOMINA|DEPOSITO)', flags=re.IGNORECASE)
 
@@ -124,7 +127,10 @@ class ParserHSBC:
                 continue
             if not activo:
                 prev_header = (prev_header + [ln])[-3:]
-                if self.HEADER_END.match(ln) and any('Deposito/Abono' in h for h in prev_header[:-1]):
+                # Render OCR: "Saldo" sola, con "Deposito/Abono" en las líneas previas;
+                # texto del PDF: todo el encabezado en una línea.
+                if (self.HEADER_END.match(ln) and any(re.search(r'Dep[oó]sito/Abono', h) for h in prev_header[:-1])) \
+                        or self.HEADER_LINEA.search(ln):
                     activo = True
                     cur = None
                     prev_header = []

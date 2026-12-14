@@ -85,7 +85,9 @@ class HSBCParser(BankStatementParser):
     banco = "HSBC"
 
     def parse(self, pdf_path: str):
-        with abrir_pdf(pdf_path) as pdf:
+        # El PDF de HSBC guarda el texto en fuentes Type3 con códigos EBCDIC
+        # (cp037) y sin ToUnicode; sin decodificarlo el texto sale ilegible.
+        with abrir_pdf(pdf_path, codificacion_type3="cp037") as pdf:
             texto = "\n".join(page.extract_text() or "" for page in pdf.pages)
         df = ParserHSBC(texto).to_dataframe()
         df = df.rename(columns={"detalles": "descripcion", "retiros": "retiro", "abonos": "deposito"})
