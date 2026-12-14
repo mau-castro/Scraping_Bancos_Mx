@@ -1,7 +1,7 @@
 import re
 from typing import Dict, List, Optional, Tuple
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 from ._normalizacion import montos_cero
 
@@ -421,7 +421,7 @@ def Scrap_Estado_Intercam(ruta_archivo: str) -> pd.DataFrame:
     """
     filas: List[Dict] = []
 
-    with pdfplumber.open(ruta_archivo) as pdf:
+    with abrir_pdf(ruta_archivo) as pdf:
         texto_primeras_paginas = "\n".join((p.extract_text() or "") for p in pdf.pages[:3])
         periodo = _extraer_periodo(texto_primeras_paginas)
         plantilla = _detectar_plantilla(texto_primeras_paginas)

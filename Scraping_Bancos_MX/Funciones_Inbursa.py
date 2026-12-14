@@ -2,14 +2,14 @@ import re
 from dataclasses import dataclass
 from typing import List, Dict, Optional
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 
 from ._normalizacion import normalizar_columnas_estandar, montos_cero
 
 @montos_cero
 def Scrap_Estado_Inbursa(ruta_archivo):
-    estado = pdfplumber.open(ruta_archivo)
+    estado = abrir_pdf(ruta_archivo)
     tabla = analizar_estados(estado)
     tabla2 = analisis_movimientos(tabla)
     return tabla2
@@ -310,7 +310,7 @@ class InbursaExtractor:
     # -------------------------
     def _read_pdf_text(self, pdf_path: str) -> List[str]:
         all_text: List[str] = []
-        with pdfplumber.open(pdf_path) as pdf:
+        with abrir_pdf(pdf_path) as pdf:
             for page in pdf.pages:
                 all_text.append(page.extract_text() or "")
         return all_text

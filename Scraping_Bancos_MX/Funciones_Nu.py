@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Pattern, Union
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 from ._normalizacion import montos_cero
 
@@ -42,7 +42,7 @@ class NuTableExtractor:
             print(msg)
 
     def extract_pages_text(self, pdf_path: str) -> List[str]:
-        with pdfplumber.open(pdf_path) as pdf:
+        with abrir_pdf(pdf_path) as pdf:
             pages_text = []
             for i, page in enumerate(pdf.pages):
                 txt = page.extract_text() or ""

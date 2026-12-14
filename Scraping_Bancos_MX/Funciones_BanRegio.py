@@ -1,6 +1,6 @@
 import re
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import numpy as np
 import pandas as pd
 from ._normalizacion import montos_cero
@@ -24,7 +24,7 @@ def Scrap_Estado_BanRegio(ruta_archivo, incluir_creditos=False):
     incluir_creditos=True agrega ademas el detalle de movimientos de los
     creditos (ver Scrap_Creditos_BanRegio y docs/banregio_creditos.md). Por
     defecto esta apagado: son abonos al credito, no flujo de la cuenta."""
-    with pdfplumber.open(ruta_archivo) as estado:
+    with abrir_pdf(ruta_archivo) as estado:
         tabla = analizar_estados(estado)
         creditos = extraer_creditos(estado) if incluir_creditos else None
     tabla = analisis_movimientos(tabla)
@@ -41,7 +41,7 @@ def Scrap_Creditos_BanRegio(ruta_archivo):
     (fecha, descripcion, deposito, retiro, saldo). 'deposito' = ABONO al
     credito, 'retiro' = CARGO. OJO: no es flujo de la cuenta; ver
     docs/banregio_creditos.md antes de sumarlo con los movimientos de cuenta."""
-    with pdfplumber.open(ruta_archivo) as estado:
+    with abrir_pdf(ruta_archivo) as estado:
         return extraer_creditos(estado)
 
 

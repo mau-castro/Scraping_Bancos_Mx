@@ -1,12 +1,12 @@
 import pandas as pd
 import re
-import pdfplumber
+from ._pdf import abrir_pdf
 
 from ._normalizacion import normalizar_columnas_estandar, montos_cero
 
 @montos_cero
 def Scrap_Estado_HeyBanco(ruta_archivo):
-    estado = pdfplumber.open(ruta_archivo)
+    estado = abrir_pdf(ruta_archivo)
     tabla = analizar_estados(estado)
     tabla2 = analisis_movimientos(tabla)
     return tabla2

@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Tuple
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 from ._normalizacion import montos_cero
 
@@ -27,7 +27,7 @@ class EstadoCuentaMovimientosExtractor:
     def read_pdf_text(self, pdf_path: str) -> List[str]:
         """Lee el PDF y regresa una lista con el texto de cada página."""
         all_text: List[str] = []
-        with pdfplumber.open(pdf_path) as pdf:
+        with abrir_pdf(pdf_path) as pdf:
             for page in pdf.pages:
                 text = page.extract_text() or ""  # evitar None
                 all_text.append(text)

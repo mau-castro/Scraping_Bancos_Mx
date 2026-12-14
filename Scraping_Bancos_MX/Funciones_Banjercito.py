@@ -1,7 +1,7 @@
 import re
 from typing import Tuple, Optional
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 from ._normalizacion import montos_cero
 
@@ -152,7 +152,7 @@ def Scrap_Estado_Banjercito(ruta_archivo: str) -> pd.DataFrame:
     """
     all_movements: list = []
 
-    with pdfplumber.open(ruta_archivo) as pdf:
+    with abrir_pdf(ruta_archivo) as pdf:
         anio, _mes_corte = _extraer_anio_mes(pdf)
         tabla_iniciada = False
 

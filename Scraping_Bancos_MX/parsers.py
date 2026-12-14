@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Dict, Type
 
-import pdfplumber
+from ._pdf import abrir_pdf
 
 from .base import BankStatementParser
 from .Funciones_Afirme import Scrap_Estado_Afirme
@@ -85,7 +85,7 @@ class HSBCParser(BankStatementParser):
     banco = "HSBC"
 
     def parse(self, pdf_path: str):
-        with pdfplumber.open(pdf_path) as pdf:
+        with abrir_pdf(pdf_path) as pdf:
             texto = "\n".join(page.extract_text() or "" for page in pdf.pages)
         df = ParserHSBC(texto).to_dataframe()
         df = df.rename(columns={"detalles": "descripcion", "retiros": "retiro", "abonos": "deposito"})

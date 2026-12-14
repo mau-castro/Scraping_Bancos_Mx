@@ -1,6 +1,6 @@
 import re
 
-import pdfplumber
+from ._pdf import abrir_pdf
 import pandas as pd
 from ._normalizacion import montos_cero
 
@@ -140,7 +140,7 @@ def Scrap_Estado_Multiva(ruta_archivo: str) -> pd.DataFrame:
     """
     todos_los_movimientos = []
 
-    with pdfplumber.open(ruta_archivo) as pdf:
+    with abrir_pdf(ruta_archivo) as pdf:
         textos_paginas = [pagina.extract_text() or "" for pagina in pdf.pages]
         anio_actual, mes_actual = _extraer_periodo_inicio(textos_paginas)
         dia_anterior = None
