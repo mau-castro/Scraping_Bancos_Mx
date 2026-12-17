@@ -6,6 +6,9 @@ import pandas as pd
 import time
 from ._normalizacion import montos_cero
 
+_FECHA = r"\d{2}-\w{3}-\d{2}"
+
+
 @montos_cero
 def Scrap_Estado_Banorte(ruta_archivo):
     with pymupdf.open(ruta_archivo) as estado:
@@ -73,11 +76,18 @@ def normalizar_tabla(df):
     return df
 
 
+def _despues_de(etiqueta, texto):
+    """Lo que sigue a la primera `etiqueta` en el texto, o "" si no aparece.
+    Los dos puntos son opcionales: cuando la etiqueta cae al final de un renglon
+    Banorte los omite ('CONCEPTO|PAGO FERRETERIA')."""
+    partes = re.split(rf"{etiqueta}:|{etiqueta}(?=\|)", texto, maxsplit=1)
+    return partes[1] if len(partes) > 1 else ""
+
+
 def _concepto_movimiento(texto):
     concepto = "-"
     if re.search("SPEI RECIBIDO", texto):
-        conceptos = texto.split("CONCEPTO:")[1]
-        concepto = conceptos.split("REFERENCIA")[0]
+        concepto = _despues_de("CONCEPTO", texto).split("REFERENCIA")[0] or "-"
     elif re.search("PAGO SPEI", texto) and not re.search("COMISION", texto) and not re.search("I.V.A", texto):
         concepto = ''.join([i for i in texto if not i.isdigit()])
     return concepto.replace("|", "")
@@ -110,8 +120,8 @@ def _contraparte(texto):
         conceptos = texto.split("RFC")[0]
         return conceptos.split("|")[1]
     elif re.search("SPEI RECIBIDO", texto):
-        conceptos = texto.split("CLIENTE")[1]
-        return conceptos.split("DE LA CLABE")[0].replace("|", "")
+        conceptos = texto.partition("CLIENTE")[2]
+        return conceptos.split("DE LA CLABE")[0].replace("|", "") or "-"
     elif re.search("PAGO SPEI", texto) and not re.search("COMISION", texto) and not re.search("I.V.A", texto):
         return texto
     return "-"
@@ -172,7 +182,7 @@ def extraer_movimientos_pagina(pagina,texto):
     columnas = agrupar_columnas(caracteres)
     filas = unificar_columnas(columnas)
     filas = eliminar_movimientos_no_deseados(filas)
-    return filas
+    return eliminar_texto_ajeno(filas)
 
 def agrupar_columnas(caracteres):
     columnas = []
@@ -242,12 +252,29 @@ def eliminar_movimientos_no_deseados(filas):
     return filas[~saldo_anterior]
 
 
+def eliminar_texto_ajeno(filas):
+    """Quita de la pagina lo que no es de la tabla (pie 'Linea Directa...', avisos
+    legales, secciones siguientes), que si no se pega a la descripcion del ultimo
+    movimiento.
+
+    Los renglones de continuacion de un movimiento no tienen nada en la columna de la
+    fecha: uno que trae texto que no es una fecha ya no es de la tabla, y tampoco lo que
+    le sigue hasta la siguiente fecha. Se aplica por pagina, para no perder la
+    continuacion de un movimiento partido entre dos paginas."""
+    if filas.empty:
+        return filas
+    fecha = filas["Fecha"].str.strip()
+    es_fecha = fecha.str.match(_FECHA)
+    ajena = ((fecha != "") & ~es_fecha) | filas["Concepto"].str.strip().str.startswith("SIN MOVIMIENTOS")
+    return filas[~ajena.groupby(es_fecha.cumsum()).cummax()]
+
+
 def incluir_movimientos(df):
     df = df.reset_index(drop=True)
     if df.empty:
         df["Movimiento"] = 0
         return df
-    df["Movimiento"] = df["Fecha"].str.match(r"\d{2}-\w{3}-\d{2}").cumsum()
+    df["Movimiento"] = df["Fecha"].str.match(_FECHA).cumsum()
     return df
 
 def unificar_movimiento(df):
