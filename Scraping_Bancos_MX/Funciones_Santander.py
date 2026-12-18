@@ -232,6 +232,15 @@ DATE_FOLIO_PATTERN = re.compile(
     rf"^\s*[(|/]?\s*(?P<fecha>[\dO]{{2}}-[A-Za-z0]{{3}}-\d{{4}}){SEP}(?P<folio>[\dO]{{7,9}})(?!\d)",
     flags=re.IGNORECASE,
 )
+# Respaldo cuando el render ensucia el folio ("2026,0000/14DEPOSITO", folio de 12 digitos):
+# una linea que abre con fecha completa y mes valido sigue siendo un movimiento.
+MESES_SANTANDER = ("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC")
+DATE_ONLY_PATTERN = re.compile(
+    rf"^\s*[(|/]?\s*(?P<fecha>[\dO]{{2}}-(?:{'|'.join(MESES_SANTANDER)})-\d{{4}})(?P<resto>.*)$",
+    flags=re.IGNORECASE,
+)
+# Linea que es solo una referencia numerica (sin decimales) entre la descripcion y los montos
+REFERENCIA_LINE_PATTERN = re.compile(r"^\W*\d{5,}\W*$")
 MONEY_PATTERN = re.compile(r"(?P<monto>\d{1,3}(?:[.,]\d{3})*[.,]\d{2})")
 # Línea que es solo un monto (el render pone retiro/depósito y saldo en líneas aparte)
 MONEY_LINE_PATTERN = re.compile(r"^\W*(?P<monto>\d{1,3}(?:[.,]\d{3})*[.,]\d{2})\W*$")
@@ -272,7 +281,7 @@ class ParserTransacciones:
         """Divide el texto en grupos iniciando en líneas fecha-folio."""
         grupos, actual = [], []
         for linea in self.texto.splitlines():
-            if DATE_FOLIO_PATTERN.match(linea):
+            if DATE_FOLIO_PATTERN.match(linea) or DATE_ONLY_PATTERN.match(linea):
                 if actual:
                     grupos.append("\n".join(actual))
                 actual = [linea]
@@ -305,26 +314,39 @@ class ParserTransacciones:
         """
         encabezado = grupo.replace('(', '').replace(')', '')
         coincidencia = DATE_FOLIO_PATTERN.search(encabezado)
-        if not coincidencia:
-            logger.error("No se encontró fecha/folio en grupo")
-            return None
+        if coincidencia:
+            fecha_txt, fin_encabezado = coincidencia.group('fecha'), coincidencia.end()
+            folio = coincidencia.group('folio').upper().replace('O', '0')
+        else:
+            solo_fecha = DATE_ONLY_PATTERN.match(encabezado.splitlines()[0] if encabezado else "")
+            if not solo_fecha:
+                logger.error("No se encontró fecha/folio en grupo")
+                return None
+            # Folio ilegible en el render: el movimiento se conserva sin él.
+            fecha_txt, fin_encabezado, folio = solo_fecha.group('fecha'), solo_fecha.start('resto'), ""
 
-        dd, mes, anio = coincidencia.group('fecha').upper().split('-')
+        dd, mes, anio = fecha_txt.upper().split('-')
         fecha = f"{dd.replace('O', '0')}/{mes.replace('0', 'O')}/{anio}"
-        folio = coincidencia.group('folio').upper().replace('O', '0')
 
         # Los montos van en la primera línea (texto de pdftotext) o en las líneas
         # siguientes que son solo un monto (render del GPU); las líneas de detalle
         # (cuenta, rastreo, pie de página) no deben aportar montos.
         lineas = encabezado.splitlines()
-        primera = lineas[0][coincidencia.end():]
+        primera = lineas[0][fin_encabezado:]
         montos = MONEY_PATTERN.findall(primera)
         inicio_detalle = 1
+        referencias: List[str] = []
         for linea in lineas[1:]:
             if len(montos) >= 2:
                 break
             m = MONEY_LINE_PATTERN.match(linea)
             if not m:
+                # Una referencia numérica suelta ("9643067") puede ir antes de los montos
+                # (ABONO NOMINA TEF); no corta la búsqueda de montos.
+                if not montos and REFERENCIA_LINE_PATTERN.match(linea):
+                    referencias.append(linea.strip())
+                    inicio_detalle += 1
+                    continue
                 break
             montos.append(m.group('monto'))
             inicio_detalle += 1
@@ -342,7 +364,7 @@ class ParserTransacciones:
         # Detalle de las líneas siguientes (cuenta, rastreo, concepto de pago...)
         # hasta el pie de página o la siguiente hoja; se omiten las líneas que
         # son solo un monto y las cadenas largas sin espacios (sello digital).
-        detalle = []
+        detalle = list(referencias)
         for linea in lineas[inicio_detalle:]:
             if FIN_DETALLE_PATTERN.search(linea):
                 break
