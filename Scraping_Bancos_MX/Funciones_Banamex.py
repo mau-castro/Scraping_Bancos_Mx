@@ -160,6 +160,29 @@ def _lado_por_columna(x1):
     return None
 
 
+def _calibrar_columnas(words_in_line):
+    """Fronteras de columna (x1) a partir de la fila de encabezados RETIROS/DEPOSITOS/SALDO.
+
+    Los montos van alineados a la derecha con su encabezado, así que el borde derecho
+    del encabezado ubica la columna. Hay estados de cuenta con las columnas más a la
+    derecha que los umbrales fijos (RETIROS termina en x=391, DEPÓSITOS en 476): con
+    ellos los retiros salían como depósito y los depósitos como saldo.
+    Regresa (frontera retiro/depósito, frontera depósito/saldo) o None si la línea no
+    trae los tres encabezados.
+    """
+    bordes = {}
+    for w in words_in_line:
+        t = str(w["text"]).strip().upper().replace("Ó", "O")
+        if t in ("RETIROS", "DEPOSITOS", "SALDO"):
+            bordes[t] = w["x1"]
+    if len(bordes) < 3:
+        return None
+    r, d, s = bordes["RETIROS"], bordes["DEPOSITOS"], bordes["SALDO"]
+    if not r < d < s:
+        return None
+    return (r + d) / 2, (d + s) / 2
+
+
 def dist(a, b):
     """Distancia absoluta entre dos valores."""
     return abs(a - b)
@@ -241,6 +264,7 @@ def procesar_pdf(pdf_path):
         periodo = extraer_periodo(periodo_texto)
 
         todos_los_movimientos = []
+        columnas_x1 = None
         movimiento_actual = None
         # En algunos estados de cuenta, el bloque "CAJA/AUT/HORA/SUC <monto>"
         # de una transacción se imprime ANTES de su propia línea "dd MES ..."
@@ -279,6 +303,12 @@ def procesar_pdf(pdf_path):
             # si no se omiten, se pegan a la descripción del movimiento que cruza la hoja.
             top_encabezado = next((t for t, ws in lineas_ordenadas
                                    if "FECHA CONCEPTO RETIROS" in " ".join(w['text'] for w in ws).upper()), None)
+
+            for _, ws_enc in lineas_ordenadas:
+                cal = _calibrar_columnas(ws_enc)
+                if cal:
+                    columnas_x1 = cal  # las hojas sin encabezado heredan la anterior
+                    break
 
             for top_val, words_in_line in lineas_ordenadas:
                 if stop_reading:
@@ -367,10 +397,17 @@ def procesar_pdf(pdf_path):
 
                     if es_numero_monetario(txt) and center_w > 260 and center_w != 415:
                         val = parse_monetario(txt)
+                        if columnas_x1:
+                            # Columnas según los encabezados de la hoja.
+                            if w['x1'] <= columnas_x1[1]:
+                                destino["Monto"] = val
+                                destino["Lado"] = "retiro" if w['x1'] <= columnas_x1[0] else "deposito"
+                            else:
+                                destino["Saldo"] = val
                         # Límite (centro x) calibrado contra estados reales:
                         # SALDO ~452, con margen amplio por debajo para el
                         # monto (Cargos/Abonos ~283-380, según el estado).
-                        if center_w < 415:
+                        elif center_w < 415:
                             destino["Monto"] = val
                             destino["Lado"] = _lado_por_columna(w['x1'])
                         else:
