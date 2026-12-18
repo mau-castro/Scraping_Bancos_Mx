@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "MIT"}
 authors = [
+    {name = "Luis Mauricio Castro Gutierrez", email = "mauricioyzro@gmail.com"},
     {name = "Abel Santillan Rodriguez", email = "abelsantillanrdz@gmail.com"}
 ]
 keywords = ["pdf", "scraping", "bank", "statement", "extractor", "mexico", "bancos"]
@@ -33,9 +34,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/abelsr-kosmos/Scraping_Bancos_Mx"
-Repository = "https://github.com/abelsr-kosmos/Scraping_Bancos_Mx"
-Issues = "https://github.com/abelsr-kosmos/Scraping_Bancos_Mx/issues"
+Homepage = "https://github.com/mau-castro/Scraping_Bancos_Mx"
+Repository = "https://github.com/mau-castro/Scraping_Bancos_Mx"
+Issues = "https://github.com/mau-castro/Scraping_Bancos_Mx/issues"
 
 [tool.setuptools.packages.find]
 exclude = ["tests", "notebooks", "benchmark*"]

@@ -3,8 +3,8 @@ Scraping_Bancos_MX - Librería para extraer datos de estados de cuenta bancarios
 """
 
 __version__ = "0.1.0"
-__author__ = "Abel Santillan Rodriguez"
-__email__ = "abelsantillanrdz@gmail.com"
+__author__ = "Luis Mauricio Castro Gutierrez, Abel Santillan Rodriguez"
+__email__ = "mauricioyzro@gmail.com, abelsantillanrdz@gmail.com"
 
 from .Funciones_Afirme import *
 from .Funciones_BBVA import *

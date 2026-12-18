@@ -33,13 +33,13 @@
 ### From git URL (only supported for now until published on PyPI)
 
 ```bash
-pip install git+https://github.com/abelsr-kosmos/Scraping_Bancos_Mx.git
+pip install git+https://github.com/mau-castro/Scraping_Bancos_Mx.git
 ```
 
 ### From Source
 
 ```bash
-git clone https://github.com/abelsr-kosmos/Scraping_Bancos_Mx.git
+git clone https://github.com/mau-castro/Scraping_Bancos_Mx.git
 cd Scraping_Bancos_Mx
 pip install -e .
 ```
@@ -206,4 +206,4 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Support
 
-If you encounter any issues or have questions, please [open an issue](https://github.com/abelsr-kosmos/Scraping_Bancos_Mx/issues) on GitHub.
+If you encounter any issues or have questions, please [open an issue](https://github.com/mau-castro/Scraping_Bancos_Mx/issues) on GitHub.
