@@ -7,6 +7,12 @@ import time
 from ._normalizacion import montos_cero
 
 _FECHA = r"\d{2}-\w{3}-\d{2}"
+# Borde derecho (x1) de la columna de descripcion. El encabezado "MONTO DEL DEPOSITO"
+# empieza en x~353 y los montos van alineados a la derecha (~417), asi que ningun
+# digito de un deposito termina antes de ~380. Las descripciones largas llegan a
+# x1~351.4: con el borde en 351 su ultimo caracter caia en la columna del deposito
+# y se pegaba al monto ("FACTURA 1002" + "12,345.67" -> 212,345.67).
+_FIN_DESCRIPCION = 365
 
 
 @montos_cero
@@ -190,9 +196,9 @@ def agrupar_columnas(caracteres):
         coordenada = (caracter["x1"])
         if coordenada <= 85 and coordenada >= 50:
             columnas.append({"Caracter": caracter["text"], "Top": round(caracter["top"],5),"X":caracter["x1"],"Columna": 0})
-        elif coordenada <= 351  and coordenada > 85:
+        elif coordenada <= _FIN_DESCRIPCION and coordenada > 85:
             columnas.append({"Caracter": caracter["text"], "Top": round(caracter["top"],5),"X":caracter["x1"],"Columna": 1})
-        elif coordenada <= 420  and coordenada > 351:
+        elif coordenada <= 420  and coordenada > _FIN_DESCRIPCION:
             columnas.append({"Caracter": caracter["text"], "Top": round(caracter["top"],5),"X":caracter["x1"],"Columna": 2})
         elif coordenada <= 490  and coordenada > 420:
             columnas.append({"Caracter": caracter["text"], "Top": round(caracter["top"],5),"X":caracter["x1"],"Columna": 3})

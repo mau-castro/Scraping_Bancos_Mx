@@ -48,3 +48,22 @@ def test_despues_de_texto_ajeno_se_conserva_la_siguiente_fecha():
 def test_tabla_sin_movimientos_queda_vacia():
     filas = _filas(("", "SIN MOVIMIENTOS"), ("", "OTROS"))
     assert B.eliminar_texto_ajeno(filas).empty
+
+
+def _caracteres(texto, x_inicio, top=100.0, ancho=3.5):
+    return [{"text": c, "x1": x_inicio + ancho * (i + 1), "top": top} for i, c in enumerate(texto)]
+
+
+def test_descripcion_larga_no_se_pega_al_deposito():
+    # La descripcion termina en x1=351.4, pasando el borde viejo (351); el monto del
+    # deposito va alineado a la derecha y termina en x1=417.4.
+    descripcion = "FACTURA 1001 1002"
+    caracteres = (
+        _caracteres("01-AGO-26", 53.4)
+        + _caracteres(descripcion, 351.4 - 3.5 * len(descripcion))
+        + _caracteres("12,345.67", 417.4 - 3.5 * 9)
+        + _caracteres("98,765.43", 560 - 3.5 * 10)
+    )
+    filas = B.unificar_columnas(B.agrupar_columnas(caracteres))
+    assert filas.loc[0, "Concepto"] == descripcion
+    assert filas.loc[0, "Deposito"] == "12,345.67"
