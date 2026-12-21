@@ -241,7 +241,9 @@ DATE_ONLY_PATTERN = re.compile(
 )
 # Linea que es solo una referencia numerica (sin decimales) entre la descripcion y los montos
 REFERENCIA_LINE_PATTERN = re.compile(r"^\W*\d{5,}\W*$")
-MONEY_PATTERN = re.compile(r"(?P<monto>\d{1,3}(?:[.,]\d{3})*[.,]\d{2})")
+# Sin dígitos pegados a los lados: en "MER1E-04.03.2026" no hay monto ("04.03"
+# es parte de una fecha de la descripción).
+MONEY_PATTERN = re.compile(r"(?<![\d.,])(?P<monto>\d{1,3}(?:[.,]\d{3})*[.,]\d{2})(?![.,]?\d)")
 # Línea que es solo un monto (el render pone retiro/depósito y saldo en líneas aparte)
 MONEY_LINE_PATTERN = re.compile(r"^\W*(?P<monto>\d{1,3}(?:[.,]\d{3})*[.,]\d{2})\W*$")
 SALDO_ANTERIOR_PATTERN = re.compile(
@@ -255,6 +257,12 @@ FIN_DETALLE_PATTERN = re.compile(
     r"BANCO\s*SANTANDER|SALDO\s*FINAL|^\W*TOTAL\b|FECHA\W+FOLIO|ESTADO\s*DE\s*CUENTA|"
     r"CADENA\s*ORIGINAL|SELLO|FOLIO\s*FISCAL|CFDI|COMUNIQUE|P[AÁ]GINA|HOJA\s*\d|"
     r"CARGOS\s*OBJETADOS|\bRFC\s*:?\s*BSM",
+    flags=re.IGNORECASE,
+)
+
+ENCABEZADO_MOVIMIENTOS_PATTERN = re.compile(r"FECHA\W*FOLIO", flags=re.IGNORECASE)
+OTRA_TABLA_PATTERN = re.compile(
+    r"COMISIONES\s*PENDIENTES\s*DE\s*PAGO|^\W*FECHA\W+DESCRIPCI[OÓ]N(?!.*FOLIO)",
     flags=re.IGNORECASE,
 )
 
@@ -280,7 +288,21 @@ class ParserTransacciones:
     def separar_grupos(self) -> List[str]:
         """Divide el texto en grupos iniciando en líneas fecha-folio."""
         grupos, actual = [], []
+        en_otra_tabla = False
         for linea in self.texto.splitlines():
+            # Otras tablas con fecha y sin folio ("Comisiones pendientes de pago":
+            # "FECHA DESCRIPCION ENTRADAS") no son movimientos: se saltan hasta el
+            # siguiente encabezado con FOLIO.
+            if OTRA_TABLA_PATTERN.search(linea):
+                en_otra_tabla = True
+                if actual:
+                    grupos.append("\n".join(actual))
+                actual = []
+                continue
+            if en_otra_tabla:
+                if ENCABEZADO_MOVIMIENTOS_PATTERN.search(linea):
+                    en_otra_tabla = False
+                continue
             if DATE_FOLIO_PATTERN.match(linea) or DATE_ONLY_PATTERN.match(linea):
                 if actual:
                     grupos.append("\n".join(actual))
@@ -333,7 +355,11 @@ class ParserTransacciones:
         # (cuenta, rastreo, pie de página) no deben aportar montos.
         lineas = encabezado.splitlines()
         primera = lineas[0][fin_encabezado:]
-        montos = MONEY_PATTERN.findall(primera)
+        # Monto y saldo cierran la línea; un número con decimales dentro de la
+        # descripción ("PAGO FACT 12.50 ...") queda antes y no se toma.
+        en_primera = list(MONEY_PATTERN.finditer(primera))[-2:]
+        montos = [m.group('monto') for m in en_primera]
+        fin_descripcion = en_primera[0].start() if en_primera else len(primera)
         inicio_detalle = 1
         referencias: List[str] = []
         for linea in lineas[1:]:
@@ -359,7 +385,7 @@ class ParserTransacciones:
         saldo = self._normalizar_monto(montos[1]) if len(montos) > 1 else None
 
         # Descripción: texto entre folio y primer monto de la primera línea
-        descripcion = primera.split(monto_str)[0]
+        descripcion = primera[:fin_descripcion]
         descripcion = descripcion.strip(' |/}{!').replace('\n', ' ').strip()
         # Detalle de las líneas siguientes (cuenta, rastreo, concepto de pago...)
         # hasta el pie de página o la siguiente hoja; se omiten las líneas que
