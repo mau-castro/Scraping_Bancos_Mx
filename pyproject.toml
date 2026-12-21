@@ -39,3 +39,10 @@ Issues = "https://github.com/abelsr-kosmos/Scraping_Bancos_Mx/issues"
 
 [tool.setuptools.packages.find]
 exclude = ["tests", "notebooks", "benchmark*"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
