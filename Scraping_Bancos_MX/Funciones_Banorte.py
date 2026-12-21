@@ -170,11 +170,14 @@ def _caracteres_pagina(pagina):
 def analizar_estados(estado):
     marcador = "FECHADESCRIPCIÓN/ESTABLECIMIENTO"
     partes = []
+    cuentas = 0
     for pagina in estado:
         texto = re.sub(r"\s", "", pagina.get_text())
         if marcador in texto:
-            movimientos = extraer_movimientos_pagina(pagina, texto)
+            movimientos, cuentas = extraer_movimientos_pagina(pagina, texto, cuentas)
             partes.append(pd.DataFrame(movimientos))
+            if cuentas > 1:
+                break
     df = pd.concat(partes) if partes else pd.DataFrame()
     df = df.reset_index(drop=True)
     df = incluir_movimientos(df)
@@ -183,12 +186,31 @@ def analizar_estados(estado):
     return df
 
 
-def extraer_movimientos_pagina(pagina,texto):
+def extraer_movimientos_pagina(pagina, texto, cuentas=0):
+    """Movimientos de la cuenta principal en la pagina y cuantas cuentas se han
+    abierto hasta aqui (`cuentas`: las abiertas en las paginas anteriores)."""
     caracteres = _caracteres_pagina(pagina)
     columnas = agrupar_columnas(caracteres)
     filas = unificar_columnas(columnas)
+    filas, cuentas = cortar_otras_cuentas(filas, cuentas)
     filas = eliminar_movimientos_no_deseados(filas)
-    return eliminar_texto_ajeno(filas)
+    return eliminar_texto_ajeno(filas), cuentas
+
+
+def cortar_otras_cuentas(filas, cuentas=0):
+    """Descarta las filas desde que empieza la segunda cuenta del estado.
+
+    La tabla de cada cuenta abre con una fila fechada "SALDO ANTERIOR". Despues de la
+    cuenta principal puede venir la de inversion ("INVERSION ENLACE NEGOCIOS"), incluso
+    en la misma pagina; sus movimientos no son de la cuenta principal."""
+    aperturas = filas.index[
+        filas["Fecha"].str.strip().str.match(_FECHA)
+        & filas["Concepto"].str.strip().str.startswith("SALDO ANTERIOR")
+    ]
+    sobrantes = aperturas[max(0, 1 - cuentas):]
+    if len(sobrantes):
+        filas = filas[filas["Top"] < filas.loc[sobrantes[0], "Top"]]
+    return filas, cuentas + len(aperturas)
 
 def agrupar_columnas(caracteres):
     columnas = []

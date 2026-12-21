@@ -19,7 +19,9 @@ TABLE_SENTINEL = "DIACONCEPTOCARGOSABONOSSALDO"
 
 @montos_cero
 def Scrap_Estado_BanRegio(ruta_archivo, incluir_creditos=False):
-    """Movimientos de las cuentas del estado de cuenta Banregio.
+    """Movimientos de la cuenta principal (la primera) del estado de cuenta Banregio.
+
+    Si el estado trae mas cuentas, sus movimientos no se incluyen.
 
     incluir_creditos=True agrega ademas el detalle de movimientos de los
     creditos (ver Scrap_Creditos_BanRegio y docs/banregio_creditos.md) y la
@@ -246,13 +248,28 @@ def analisis_tipo_movimiento(df):
 RE_PRODUCTO_REGIOCREDITO = re.compile(r"REGIOCREDITO\d{3}-\d{5}-\d{3}-\d\([^)]*\)CLABE")
 
 
+ENCABEZADO_TABLA = "CONCEPTOCARGOSABONOSSALDO"
+
+
+def es_inicio_producto(texto):
+    """True si la hoja (texto sin espacios) abre un producto: trae la CLABE en el
+    recuadro previo a la tabla. Una "CLABE" citada en un movimiento va despues del
+    encabezado de la tabla y no cuenta."""
+    previo, encabezado, _ = texto.partition(ENCABEZADO_TABLA)
+    return bool(encabezado) and "CLABE" in previo
+
+
 def analizar_estados(estado, incluir_regiocredito=False):
-    """incluir_regiocredito=False omite la tabla del producto REGIOCREDITO
+    """Solo se lee la cuenta principal: la primera del estado. Las demas cuentas
+    vienen despues, cada una con su propio saldo inicial, y se descartan.
+
+    incluir_regiocredito=False omite la tabla del producto REGIOCREDITO
     (credito revolvente): sus abonos son disposiciones de la linea de credito y
     su traspaso a la cuenta ya aparece como deposito en la cuenta."""
     movimientos_paginas = []
     en_tabla = False
     en_regiocredito = False
+    cuentas = 0
 
     for pagina in estado.pages:
         caracteres = pagina.chars
@@ -276,6 +293,9 @@ def analizar_estados(estado, incluir_regiocredito=False):
             if tiene_encabezado:
                 texto = texto_fallback
 
+        if es_inicio_producto(texto) and not en_regiocredito:
+            cuentas += 1
+
         # Ultima hoja de cada producto: trae el encabezado de la tabla, los
         # ultimos movimientos (si los hay), la fila "Total" y el grafico/resumen.
         # Se lee hasta "Total" (ver eliminar_movimientos_no_deseados). No cierra
@@ -284,7 +304,7 @@ def analizar_estados(estado, incluir_regiocredito=False):
         contiene_tabla = (
             tiene_encabezado
             and "REGIOCUENTA" not in texto
-            and (incluir_regiocredito or not en_regiocredito)
+            and (incluir_regiocredito if en_regiocredito else cuentas <= 1)
         )
 
         if contiene_tabla:

@@ -32,6 +32,12 @@ No lo mezcles con depósitos/retiros de cuenta para calcular ingresos.
 La tabla `REGIOCUENTA REGIOCREDITO` no se lee: repite los movimientos de la
 cuenta que ya salen en `Scrap_Estado_BanRegio`.
 
+## Estados con varias cuentas
+
+`Scrap_Estado_BanRegio` solo regresa los movimientos de la cuenta principal (la
+primera del estado). Las demás cuentas, cada una con su propia CLABE y saldo
+inicial, se descartan, también con `incluir_creditos=True`.
+
 ## Producto REGIOCREDITO (crédito revolvente)
 
 Algunos estados traen, además de la cuenta, una tabla propia del producto
@@ -39,5 +45,5 @@ Algunos estados traen, además de la cuenta, una tabla propia del producto
 cuenta (`DIA CONCEPTO CARGOS ABONOS SALDO`). Sus abonos son disposiciones de la
 línea de crédito y su cargo es el traspaso a la cuenta, que ya sale como depósito
 en la cuenta. `Scrap_Estado_BanRegio(ruta)` no la incluye; con
-`incluir_creditos=True` sí se agrega (en su lugar, entre las cuentas).
+`incluir_creditos=True` sí se agrega, en el orden en que viene en el estado.
 `Scrap_Creditos_BanRegio` no cambia.

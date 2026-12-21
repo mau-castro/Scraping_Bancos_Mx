@@ -75,12 +75,27 @@ def analisis_tipo_movimiento(df):
     df["TipoMovimiento"] = [_tipo_movimiento(t) for t in df["Concepto"]]
     return df
 
+def es_encabezado_cuenta(texto):
+    """True si la hoja abre una cuenta: cada una (la principal y sus subcuentas de
+    inversion) empieza con su propio recuadro "RESUMEN DE SALDOS"."""
+    texto = re.sub(r"\s+", "", texto or "")
+    return "RESUMENDESALDOS" in texto and "SALDOANTERIOR" in texto
+
+
+def paginas_cuenta_principal(textos):
+    """Cuantas hojas, desde la primera, son de la cuenta principal: hasta antes de
+    la hoja que abre la segunda cuenta (todas si solo hay una)."""
+    inicios = [i for i, texto in enumerate(textos) if es_encabezado_cuenta(texto)]
+    return inicios[1] if len(inicios) > 1 else len(textos)
+
+
 def analizar_estados(estado):
     df = pd.DataFrame()
     anios = []
     contador = 0
-    for pagina in estado.pages:
-        texto = pagina.extract_text()
+    textos = [pagina.extract_text() or "" for pagina in estado.pages]
+    # Solo la cuenta principal; las subcuentas vienen despues y se descartan.
+    for pagina, texto in zip(estado.pages[:paginas_cuenta_principal(textos)], textos):
         texto = texto.replace("\n", "")
         texto = texto.replace(" ", "")
         if re.search("FECHAREFERENCIACONCEPTOCARGOSABONOSSALDO", texto) :
@@ -258,6 +273,8 @@ class InbursaExtractor:
             # Aquí lo dejo como error explícito porque tu pipeline depende del año.
             raise ValueError("No se pudo extraer el año: no encontré 'FECHA DE CORTE DD Mmm YYYY' en la primera página.")
 
+        # Solo la cuenta principal; las subcuentas vienen despues y se descartan.
+        pages_text = pages_text[:paginas_cuenta_principal(pages_text)]
         movements_pages = self._filter_movement_pages(pages_text)
         movements = self._parse_movements_pages(movements_pages, year=year)
 

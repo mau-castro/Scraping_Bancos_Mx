@@ -169,9 +169,10 @@ def _extraer_movimientos_desde_texto(texto_pagina, anio_fallback=None):
 def scrap_movimientos(movimientos):
     numero_movimiento = 0
     movimientos_identificados = []
-    # Cada producto (cuenta) abre su tabla con una linea "SALDO INICIAL": lo que
-    # siga hasta la primera fecha no es continuacion del movimiento anterior, y
-    # ese saldo es la referencia del primer movimiento del producto.
+    # Cada producto (cuenta) abre su tabla con una linea "SALDO INICIAL": ese saldo
+    # es la referencia de su primer movimiento. Solo se devuelve la cuenta principal
+    # (la primera con movimientos): otro "SALDO INICIAL" despues de sus movimientos
+    # abre otra cuenta del mismo estado (p. ej. la de credito PYME) y ahi se corta.
     en_movimiento = False
     saldo_inicial_pendiente = None
 
@@ -185,7 +186,8 @@ def scrap_movimientos(movimientos):
             break
 
         if movimiento_mayus.lstrip().startswith("SALDO INICIAL"):
-            en_movimiento = False
+            if en_movimiento:
+                break
             monto_inicial = re.search(r"-?[\d,]+\.\d{2}", str(movimiento))
             saldo_inicial_pendiente = monto_inicial.group().replace(",", "") if monto_inicial else None
             continue
