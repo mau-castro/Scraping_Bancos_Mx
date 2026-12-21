@@ -39,6 +39,13 @@ def _es_spei_int(texto):
     )
 
 
+def _campo_spei(texto, indice, defecto):
+    # Campo de un SPEI separado por comas. Las devoluciones ("INT SPEI-Devolucion ...",
+    # "INT SPEI-Abono por devolucion ...") no traen banco ni contraparte: se usa el defecto.
+    campos = texto.split(",")
+    return campos[indice] if len(campos) > indice else defecto
+
+
 def _concepto_movimiento(texto):
     concepto = texto.split(",")[-1] if _es_spei_int(texto) else "-"
     return concepto.replace("|", "")
@@ -50,7 +57,7 @@ def analisis_concepto(df):
 
 
 def _institucion_contraparte(texto):
-    banco = texto.split(",")[1] if _es_spei_int(texto) else "Sin Contraparte"
+    banco = _campo_spei(texto, 1, "Sin Contraparte") if _es_spei_int(texto) else "Sin Contraparte"
     return banco.replace("|", "")
 
 
@@ -65,7 +72,7 @@ def _contraparte(texto):
         separador = re.search(r"\d{2}/\d{2}/\d{4}.", texto)
         concepto = texto.split(separador.group())[1]
     elif _es_spei_int(texto):
-        concepto = texto.split(",")[3]
+        concepto = _campo_spei(texto, 3, "-")
     return concepto.replace("|", "")
 
 
@@ -93,14 +100,26 @@ def analisis_tipo_movimiento(df):
     df["TipoMovimiento"] = [_tipo_movimiento(t) for t in df["Concepto"]]
     return df
 
+def es_encabezado_cuenta(texto):
+    # Cada cuenta del "Estado de cuenta unico" abre con su recuadro CUENTA / GAT NOMINAL / TASA
+    # (texto ya sin espacios ni saltos de linea)
+    return "GATNOMINAL" in texto
+
+
 def analizar_estados(estado):
     df = pd.DataFrame()
-    anios = []
-    contador = 0
+    cuentas = 0
     for pagina in estado.pages:
         texto = pagina.extract_text()
         texto = texto.replace("\n", "")
         texto = texto.replace(" ", "")
+        if es_encabezado_cuenta(texto):
+            cuentas += 1
+            if cuentas > 1:
+                # El estado puede traer otras subcuentas (otra cuenta de cheques, la cuenta
+                # operativa del credito revolvente, RegioCredito...). Solo se toma la primera,
+                # la cuenta principal; las demas vienen despues y se descartan.
+                break
         if re.search("DIACONCEPTOCARGOSABONOSSALDO", texto) and not re.search("AbreviaturasCheques", texto) and not re.search("REGIOCUENTA", texto):
                 movimientos = extraer_movimientos_pagina(pagina,texto)
                 df = pd.concat([df, pd.DataFrame(movimientos)])
