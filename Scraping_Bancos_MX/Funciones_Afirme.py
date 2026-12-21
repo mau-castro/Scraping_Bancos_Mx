@@ -35,6 +35,9 @@ def normalizar_tabla(df):
         for concepto, origen, origen_extra in zip(df["Concepto"], df["Origen"], df["OrigenContinuacion"])
     ]
     df = df.drop(['Movimiento', 'OrigenContinuacion'], axis=1)
+    # Los montos vienen como "$ 14,150.00"; sin quitar el "$" se leen como NaN (-> 0)
+    for col in ("Deposito", "Retiro", "Saldo"):
+        df[col] = df[col].astype(str).str.replace(r"[$\s]", "", regex=True)
     return normalizar_columnas_estandar(df)
 
 def _concepto_movimiento(texto):
@@ -146,6 +149,10 @@ def agrupar_columnas(caracteres):
     columnas = []
     for caracter in caracteres:
         coordenada = (caracter["x1"])
+        # El PDF rellena la descripcion con espacios de ancho fijo que se desbordan sobre
+        # Referencia/montos y se intercalan con sus digitos ("6 5 3 5816"); ahi se descartan
+        if coordenada > 287 and caracter["text"].isspace():
+            continue
         if coordenada <= 60 and coordenada >= 35:
             columnas.append({"Caracter": caracter["text"], "Top": round(caracter["top"],2),"X":caracter["x1"],"Columna": 0})
         elif coordenada <= 287  and coordenada > 60:
