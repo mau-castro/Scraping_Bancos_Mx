@@ -242,6 +242,9 @@ class InbursaExtractor:
         r"(?P<concept>.+?)\s+"
         r"(?:(?P<amount>[\d,]+\.\d{2})\s+)?"
         r"(?P<balance>-?[\d,]+\.\d{2})"
+        # El saldo cierra la línea: en compras en moneda extranjera el concepto
+        # trae otro importe ("... GT 1520.49 GTQ /TC 3,490.50 6,509.50").
+        r"(?=[ \t]*(?:\n|$))"
     )
 
     def extract(self, pdf_path: str) -> pd.DataFrame:
@@ -279,7 +282,10 @@ class InbursaExtractor:
         all_text: List[str] = []
         with abrir_pdf(pdf_path) as pdf:
             for page in pdf.pages:
-                all_text.append(page.extract_text() or "")
+                # x_tolerance=1.5: el día ("12") y la referencia quedan a ~3 pt; con la
+                # tolerancia por omisión (3) se pegan en "129876543210" y el movimiento
+                # no se reconoce. Dentro de una palabra los glifos van juntos (0 pt).
+                all_text.append(page.extract_text(x_tolerance=1.5) or "")
         return all_text
 
     # -------------------------
@@ -316,6 +322,7 @@ class InbursaExtractor:
         pattern = re.compile(self.movement_pattern)
 
         for page in movements_pages:
+            page = self._unir_dia_partido(self._quitar_cid(page))
             matches = list(pattern.finditer(page))
 
             for i, match in enumerate(matches):
@@ -346,6 +353,25 @@ class InbursaExtractor:
                 )
 
         return movements
+
+    # "AGO. 1234567890 DEPOSITO SPEI 100.00 1,100.00" + "01 PERSONA EJEMPLO ..." en la
+    # línea siguiente: algunos estados imprimen el día debajo del mes (la celda
+    # de FECHA se parte en dos renglones).
+    _dia_partido = re.compile(
+        r"^((?:ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)\.?)[ \t]+"
+        r"(?!\d{1,2}(?:[ \t]|$))([^\n]*)(?:[ \t]*\n)+(0?[1-9]|[12]\d|3[01])(?:[ \t]+|(?=\n)|$)",
+        re.MULTILINE,
+    )
+
+    @staticmethod
+    def _quitar_cid(page: str) -> str:
+        """Quita los glifos sin Unicode "(cid:N)" (cadena de seguridad impresa junto a
+        algunos movimientos): no son texto y pueden caer entre el mes y el día."""
+        return re.sub(r"[ \t]*(?:\(cid:\d+\))+", "", page)
+
+    def _unir_dia_partido(self, page: str) -> str:
+        """Devuelve el día a la línea del mes: "AGO. ...\n01 resto" -> "AGO. 01 ...\nresto"."""
+        return self._dia_partido.sub(lambda m: f"{m.group(1)} {m.group(3)} {m.group(2)}\n", page)
 
     def _tail_continuation(self, tail: str) -> str:
         """
