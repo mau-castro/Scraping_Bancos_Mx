@@ -22,10 +22,11 @@ def Scrap_Estado_BanRegio(ruta_archivo, incluir_creditos=False):
     """Movimientos de las cuentas del estado de cuenta Banregio.
 
     incluir_creditos=True agrega ademas el detalle de movimientos de los
-    creditos (ver Scrap_Creditos_BanRegio y docs/banregio_creditos.md). Por
-    defecto esta apagado: son abonos al credito, no flujo de la cuenta."""
+    creditos (ver Scrap_Creditos_BanRegio y docs/banregio_creditos.md) y la
+    tabla del producto REGIOCREDITO (credito revolvente). Por defecto esta
+    apagado: son abonos/disposiciones del credito, no flujo de la cuenta."""
     with abrir_pdf(ruta_archivo) as estado:
-        tabla = analizar_estados(estado)
+        tabla = analizar_estados(estado, incluir_regiocredito=incluir_creditos)
         creditos = extraer_creditos(estado) if incluir_creditos else None
     tabla = analisis_movimientos(tabla)
     tabla = formatear_tabla(tabla)
@@ -240,9 +241,18 @@ def analisis_tipo_movimiento(df):
     df.loc[mask_compra, "TipoMovimiento"] = "COMPRA"
     return df
 
-def analizar_estados(estado):
+# Encabezado del producto REGIOCREDITO (linea de credito revolvente), p. ej.
+# "REGIOCREDITO 000-00000-002-1 (Credito Revolvente )" seguido de su CLABE.
+RE_PRODUCTO_REGIOCREDITO = re.compile(r"REGIOCREDITO\d{3}-\d{5}-\d{3}-\d\([^)]*\)CLABE")
+
+
+def analizar_estados(estado, incluir_regiocredito=False):
+    """incluir_regiocredito=False omite la tabla del producto REGIOCREDITO
+    (credito revolvente): sus abonos son disposiciones de la linea de credito y
+    su traspaso a la cuenta ya aparece como deposito en la cuenta."""
     movimientos_paginas = []
     en_tabla = False
+    en_regiocredito = False
 
     for pagina in estado.pages:
         caracteres = pagina.chars
@@ -253,6 +263,10 @@ def analizar_estados(estado):
 
         texto = normalizar_texto_chars(caracteres)
         texto_fallback = None
+        # Cada producto empieza en una hoja con su CLABE; las hojas siguientes
+        # (sin CLABE) son del mismo producto.
+        if "CLABE" in texto:
+            en_regiocredito = bool(RE_PRODUCTO_REGIOCREDITO.search(texto))
 
         if TABLE_SENTINEL in texto:
             tiene_encabezado = True
@@ -262,13 +276,15 @@ def analizar_estados(estado):
             if tiene_encabezado:
                 texto = texto_fallback
 
-        # Ultima hoja de cada producto: trae el encabezado de la tabla pero solo
-        # el grafico/resumen, sin movimientos. No cierra la tabla: pueden seguir
-        # las hojas de otro producto del mismo estado (otra cuenta, otro credito).
+        # Ultima hoja de cada producto: trae el encabezado de la tabla, los
+        # ultimos movimientos (si los hay), la fila "Total" y el grafico/resumen.
+        # Se lee hasta "Total" (ver eliminar_movimientos_no_deseados). No cierra
+        # la tabla: pueden seguir las hojas de otro producto del mismo estado
+        # (otra cuenta, otro credito).
         contiene_tabla = (
             tiene_encabezado
-            and "GráficoTransaccional" not in texto
             and "REGIOCUENTA" not in texto
+            and (incluir_regiocredito or not en_regiocredito)
         )
 
         if contiene_tabla:
@@ -467,5 +483,11 @@ def eliminar_movimientos_no_deseados(filas):
         top_fin = filas.loc[mask_page, "Top"].iloc[0]
         filas = filas[filas["Top"] < top_fin]
 
+    # Fila "Total" de la ultima hoja del producto: lo que sigue es el grafico y
+    # el resumen, no movimientos.
+    mask_total = (filas["Fecha"].astype(str).str.strip() == "") & (filas["Concepto"].astype(str).str.strip() == "Total")
+    if mask_total.any():
+        top_fin = filas.loc[mask_total, "Top"].iloc[0]
+        filas = filas[filas["Top"] < top_fin]
 
     return filas
